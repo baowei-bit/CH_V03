@@ -1,0 +1,37 @@
+<Window x:Class="CH_V03.App.Views.BominTimesWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="气密配置 · LS 双通道" Background="#EAF7FF" FontFamily="Microsoft YaHei UI" Width="500" SizeToContent="Height" ResizeMode="NoResize"
+ WindowStartupLocation="CenterOwner" Loaded="Read_Click" Closing="Window_Closing">
+ <StackPanel Margin="20">
+  <TextBlock x:Name="ProgramLabel" FontSize="18" FontWeight="SemiBold" Text="读取当前程序"/>
+  <GroupBox Header="工艺时间（通道共用）" Padding="8"><StackPanel>
+  <UniformGrid x:Name="Fields" Columns="2" Margin="0,14" IsEnabled="False">
+   <TextBlock Text="充气时间 / 秒"/><TextBox x:Name="Fill"/>
+   <TextBlock Text="稳压时间 / 秒"/><TextBox x:Name="Balance"/>
+   <TextBlock Text="测试时间 / 秒"/><TextBox x:Name="TestTime"/>
+   <TextBlock Text="排气时间 / 秒"/><TextBox x:Name="Exhaust"/>
+  </UniformGrid>
+  <Button x:Name="SaveButton" Content="保存工艺时间" Click="Save_Click" HorizontalAlignment="Right" Padding="12,5" IsEnabled="False"/>
+  </StackPanel></GroupBox>
+  <GroupBox x:Name="LimitPanel" Header="通道判定阈值" Padding="8" Margin="0,8">
+   <StackPanel>
+    <ComboBox x:Name="Channel" SelectedIndex="0" SelectionChanged="Channel_Changed">
+     <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/>
+    </ComboBox>
+    <TextBlock x:Name="UnitLabel" Margin="0,6"/>
+    <UniformGrid x:Name="LimitFields" Columns="2">
+     <TextBlock Text="压力下限"/><TextBox x:Name="PressureLow"/>
+     <TextBlock Text="压力上限"/><TextBox x:Name="PressureHigh"/>
+     <TextBlock Text="泄漏速率下限"/><TextBox x:Name="RateLow"/>
+     <TextBlock Text="泄漏速率上限"/><TextBox x:Name="RateHigh"/>
+    </UniformGrid>
+    <Button x:Name="SaveLimits" HorizontalAlignment="Right" Content="保存当前通道阈值" Click="SaveLimits_Click" Padding="12,5" Margin="0,5,0,0"/>
+   </StackPanel>
+  </GroupBox>
+  <TextBlock x:Name="Status" TextWrapping="Wrap" Margin="0,0,0,12"/>
+  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+   <Button x:Name="ReadButton" Content="重新读取" Click="Read_Click" Padding="12,5"/>
+
+  </StackPanel>
+ </StackPanel>
+</Window>

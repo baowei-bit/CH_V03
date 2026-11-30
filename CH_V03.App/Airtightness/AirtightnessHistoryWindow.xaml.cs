@@ -11,6 +11,10 @@ public partial class AirtightnessHistoryWindow : Window
         _model = model;
         InitializeComponent();
         DataContext = model;
+        if (model.IsBomin)
+            foreach (var column in ProductionGrid.Columns)
+                if (column.Header is string header && header.EndsWith(" Pa"))
+                    column.Header = header.Replace(" Pa", " 泄漏量");
     }
     private void Refresh_Click(object sender, RoutedEventArgs e)
     {

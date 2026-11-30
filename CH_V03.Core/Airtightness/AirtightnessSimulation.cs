@@ -16,7 +16,7 @@ public static class AirtightnessSimulation
         var leak1 = (double)c.MaximumLeakPa * 0.55;
         var leak2 = failChannel2 ? Math.Max((double)c.MaximumLeakPa * 1.3, (double)c.MaximumLeakPa + 1) : (double)c.MaximumLeakPa * 0.75;
         var t = Math.Clamp(seconds, 0, total);
-        var progress = Math.Clamp((t - balanceEnd) / (double)c.TestSeconds, 0, 1);
+        var progress = c.TestSeconds == 0 ? (t >= balanceEnd ? 1d : 0d) : Math.Clamp((t - balanceEnd) / (double)c.TestSeconds, 0, 1);
         var scale = t >= total ? 0 : t < fill ? t / fill : t > testEnd ? Math.Max(0, 1 - (t - testEnd) / (double)c.ExhaustSeconds) : 1;
         var stage = t < fill ? "充气" : t < balanceEnd ? "平衡" : t < testEnd ? "测试" : t < total ? "泄气" : "完成";
         return new(t, Math.Max(0, target - leak1 * progress / 1000) * scale,

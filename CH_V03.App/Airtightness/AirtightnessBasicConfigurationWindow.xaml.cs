@@ -24,6 +24,11 @@ public partial class AirtightnessBasicConfigurationWindow : Window
         ScanMode.SelectedIndex = (int)configuration.ScanMode;
         RelayControlEnabled.IsChecked = configuration.Motion.Enabled;
         SkipRelayControl.IsChecked = !configuration.Motion.Enabled;
+        if (model.IsBomin)
+        {
+            RelayControlEnabled.IsChecked = true;
+            SkipRelayControl.Visibility = Visibility.Collapsed;
+        }
         RecordsDirectory.Text = model.RecordsDirectory;
         LogDirectory.Text = model.LogDirectory;
     }

@@ -4,7 +4,7 @@
  WindowStartupLocation="CenterOwner" Background="#EAF7FF" FontFamily="Microsoft YaHei UI" Icon="/CeHao;component/Assets/company-icon.png">
  <Grid Margin="18"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <DockPanel Margin="0,0,0,12"><Button DockPanel.Dock="Right" Content="刷新记录" Click="Refresh_Click"/><StackPanel><TextBlock Text="气密测试记录" FontSize="23" FontWeight="SemiBold" Foreground="#164E63"/><TextBlock Text="{Binding CountingNote}" Margin="0,5,0,0" Foreground="#64748B"/></StackPanel></DockPanel>
-  <TabControl Grid.Row="1"><TabItem Header="正式记录 · 当前模式最近100轮"><DataGrid ItemsSource="{Binding History}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" RowHeight="32" HeadersVisibility="Column" AlternatingRowBackground="#F0F9FF"><DataGrid.Columns><DataGridTextColumn Header="测试时间" Binding="{Binding Time}" Width="160" MinWidth="80"/>
+  <TabControl Grid.Row="1"><TabItem Header="正式记录 · 当前模式最近100轮"><DataGrid x:Name="ProductionGrid" ItemsSource="{Binding History}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" RowHeight="32" HeadersVisibility="Column" AlternatingRowBackground="#F0F9FF"><DataGrid.Columns><DataGridTextColumn Header="测试时间" Binding="{Binding Time}" Width="160" MinWidth="80"/>
 <DataGridTextColumn Header="产品" Binding="{Binding Product}" Width="*" MinWidth="80"/>
 <DataGridTextColumn Header="CH1 kPa" Binding="{Binding Pressure1}" Width="85" MinWidth="80"/>
 <DataGridTextColumn Header="CH1 Pa" Binding="{Binding Leak1}" Width="85" MinWidth="80"/>

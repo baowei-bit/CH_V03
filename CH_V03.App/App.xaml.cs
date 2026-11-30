@@ -111,7 +111,9 @@ public partial class App : Application
         {
             configuration.Compatibility.EnableKunshanJiaLianYiDedicatedConfiguration = false;
             new ConfigurationStore(AppPaths.ConfigurationFile).Save(configuration);
-            mainWindow = new AirtightnessWindow(authentication.CurrentSession, gasStore);
+            mainWindow = string.Equals(authentication.CurrentSession.UserName, "bomin", StringComparison.OrdinalIgnoreCase)
+                ? new AirtightnessWindow(authentication.CurrentSession, new AirtightnessStore(Path.Combine(gasStore.DirectoryPath, "bomin"), bomin: true))
+                : new AirtightnessWindow(authentication.CurrentSession, gasStore);
         }
         else
         {

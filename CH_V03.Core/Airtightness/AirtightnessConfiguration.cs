@@ -8,6 +8,8 @@ public enum AirtightnessScanMode { Manual, Automatic, NoScan }
 
 public sealed class AirtightnessConfiguration
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public BominSettings? Ls { get; set; }
     public string InstrumentModel { get; set; } = "博仪 BYD-100Z-22";
     public string ProductName { get; set; } = "双通道气密检测";
     public decimal MinimumPressureKpa { get; set; } = 15;
@@ -55,7 +57,7 @@ public sealed class AirtightnessConfiguration
         if (string.IsNullOrWhiteSpace(ProductName)) throw new InvalidDataException("请填写产品名称。");
         if (MinimumPressureKpa <= 0 || MaximumPressureKpa < MinimumPressureKpa)
             throw new InvalidDataException("气压下限必须大于 0，且不能大于上限。");
-        if (FillSeconds <= 0 || BalanceSeconds <= 0 || TestSeconds <= 0 || ExhaustSeconds <= 0)
+        if (new[] { FillSeconds, BalanceSeconds, TestSeconds, ExhaustSeconds }.Any(t => Ls is null ? t <= 0 : t < 0))
             throw new InvalidDataException("各阶段时间必须大于 0 秒。");
         if (MaximumLeakPa < 0) throw new InvalidDataException("压降上限不能小于 0 Pa。");
         if (TerminalResultStablePolls is < 1 or > 10) throw new InvalidDataException("设备完成结果的连续确认次数必须在 1–10 次之间。");
@@ -69,7 +71,7 @@ public sealed class AirtightnessConfiguration
         Motion ??= new AirtightnessMotionConfiguration();
         Instrument.Validate();
         Motion.Validate();
-        if (Motion.Enabled && string.Equals(Instrument.PortName.Trim(), Motion.PortName.Trim(), StringComparison.OrdinalIgnoreCase))
+        if (Motion.Enabled && Ls?.UseTcp != true && string.Equals(Instrument.PortName.Trim(), Motion.PortName.Trim(), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("当前气密仪与动作模块使用独立串口连接，请为动作控制模块选择不同于气密仪的串口号。");
         ValidateDirectory(RecordsDirectory, "测试记录保存路径");
         ValidateDirectory(LogDirectory, "日志保存路径");
@@ -155,9 +157,10 @@ public sealed class AirtightnessInstrumentConfiguration
 public sealed class AirtightnessStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
-    public AirtightnessStore(string directory) => DirectoryPath = directory;
+    private readonly bool _bomin;
+    public AirtightnessStore(string directory, bool bomin = false) { DirectoryPath = directory; _bomin = bomin; }
     public string DirectoryPath { get; }
-    public string ConfigurationFile => Path.Combine(DirectoryPath, "settings.json");
+    public string ConfigurationFile => Path.Combine(DirectoryPath, _bomin ? "workstation.json" : "settings.json");
     public string AccountsFile => Path.Combine(DirectoryPath, "accounts.json");
     public string RecordsDirectory => GetRecordsDirectory(LoadConfiguration());
     public string GetRecordsDirectory(AirtightnessConfiguration configuration) => ResolveDirectory(configuration.RecordsDirectory, "records");
@@ -171,9 +174,24 @@ public sealed class AirtightnessStore
         var value = File.Exists(ConfigurationFile)
             ? JsonSerializer.Deserialize<AirtightnessConfiguration>(File.ReadAllText(ConfigurationFile))
                 ?? throw new InvalidDataException("气密配置为空。")
-            : new AirtightnessConfiguration();
+            : _bomin ? CreateBominConfiguration() : new AirtightnessConfiguration();
         value.Validate();
         return value;
+    }
+
+    private AirtightnessConfiguration CreateBominConfiguration()
+    {
+        var previous = Path.Combine(DirectoryPath, "settings.json");
+        var ls = File.Exists(previous)
+            ? JsonSerializer.Deserialize<BominSettings>(File.ReadAllText(previous)) ?? throw new InvalidDataException("博敏配置为空。")
+            : new BominSettings();
+        ls.Channels = 2;
+        ls.Motion.Enabled = true;
+        ls.Motion.SkipRelayControlForManualTest = false;
+        return new AirtightnessConfiguration
+        {
+            Ls = ls, InstrumentModel = "LS 双通道", Instrument = ls.Instrument, Motion = ls.Motion
+        };
     }
 
     public void SaveConfiguration(AirtightnessConfiguration configuration)
@@ -205,6 +223,8 @@ public sealed class AirtightnessStore
         }
         var accounts = JsonSerializer.Deserialize<List<UserAccountConfiguration>>(File.ReadAllText(AccountsFile))
             ?? throw new InvalidDataException("气密账号文件为空。");
+        if (!accounts.Any(a => string.Equals(a.UserName, "bomin", StringComparison.OrdinalIgnoreCase)))
+            accounts.Add(new UserAccountConfiguration { UserName = "bomin", DisplayName = "博敏气密", Password = "bomin", Role = UserRole.Administrator, Module = TestModule.Airtightness });
         foreach (var account in accounts) account.Module = TestModule.Airtightness;
         return accounts;
     }

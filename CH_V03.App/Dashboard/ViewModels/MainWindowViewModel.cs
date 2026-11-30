@@ -1373,6 +1373,74 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     public ICommand CheckCompanionCommand { get; }
     public ICommand BurnCompanionCommand { get; }
     public ICommand WriteCompanionCommand { get; }
+    public string CompanionFirmwarePath => string.IsNullOrWhiteSpace(_configuration.CompanionFirmwarePath) ? "使用原默认固件路径" : _configuration.CompanionFirmwarePath;
+    public string CompanionRegisterPath => string.IsNullOrWhiteSpace(_configuration.CompanionRegisterPath) ? "使用原默认参数路径" : _configuration.CompanionRegisterPath;
+    public string CompanionTestConfigPath => string.IsNullOrWhiteSpace(_configuration.CompanionTestConfigPath) ? "使用原默认测试配置路径" : _configuration.CompanionTestConfigPath;
+    public void SetCompanionTestConfigPath(string path)
+    {
+        if (!IsYidong2 || _companionMaintenanceBusy || CompanionRunning || _jointRun != null || _jointFinishing) return;
+        _configuration.CompanionTestConfigPath = path;
+        _configurationStore.Save(_configuration);
+        OnPropertyChanged(nameof(CompanionTestConfigPath));
+        AddLog($"陪测板测试配置文件：{path}");
+        RefreshCompanionLimits();
+    }
+    private bool CompanionUsesVersion3()
+    {
+        var path = _configuration.CompanionTestConfigPath;
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            if (path.Contains("ProductionTest_GUI_For_Huaqin_V1.0.0.3", StringComparison.OrdinalIgnoreCase) || path.Contains("ProductionTest_GUI_For_Huaqin_V1.0.0.4", StringComparison.OrdinalIgnoreCase)) return true;
+            if (path.Contains("ProductionTest_GUI_For_Huaqin_V1.0.0.1", StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        return Yidong2Exporter.UsesVersion3;
+    }
+    private void RefreshCompanionLimits()
+    {
+        if (CompanionRunning || _jointRun != null || _jointFinishing) return;
+        try
+        {
+            var version3 = CompanionUsesVersion3();
+            var path = AwinicForceTest.ConfigPath(version3, _configuration.CompanionTestConfigPath);
+            var settings = AwinicForceTest.ReadSettings(path);
+            var rows = AwinicForceTest.Names(version3).Select((name, i) => new TestItemResult { Index = i + 1, ItemName = name }).ToList();
+            if (version3)
+                for (var channel = 0; channel < 5; channel++)
+                    if (AwinicForceTest.OffsetLimits(settings, channel) is { } limits)
+                    {
+                        rows[7 + channel].LowerLimit = limits.Lower;
+                        rows[7 + channel].UpperLimit = limits.Upper;
+                    }
+            for (var group = 1; group <= 6; group++)
+            {
+                var lowerKey = group == 6 ? "avg_lower" : $"lower{group}";
+                var upperKey = group == 6 ? "avg_upper" : $"upper{group}";
+                if (!settings.TryGetValue(lowerKey, out var lower) || !settings.TryGetValue(upperKey, out var upper))
+                    throw new InvalidDataException($"测试配置缺少 {lowerKey} 或 {upperKey}");
+                var row = rows[version3 ? group + 11 : group];
+                row.LowerLimit = lower;
+                row.UpperLimit = upper;
+            }
+            CompanionRows.Clear();
+            foreach (var row in rows) CompanionRows.Add(row);
+            CompanionPhase = "Waiting";
+            AddLog($"陪测板测试上下限已从配置文件加载：{path}");
+        }
+        catch (Exception ex)
+        {
+            CompanionStatus = $"测试上下限加载失败：{ex.Message}";
+            AddLog(CompanionStatus);
+        }
+    }
+    public void SetCompanionFilePath(bool firmware, string path)
+    {
+        if (!IsYidong2 || _companionMaintenanceBusy) return;
+        if (firmware) _configuration.CompanionFirmwarePath = path;
+        else _configuration.CompanionRegisterPath = path;
+        _configurationStore.Save(_configuration);
+        OnPropertyChanged(firmware ? nameof(CompanionFirmwarePath) : nameof(CompanionRegisterPath));
+        AddLog($"陪测板{(firmware ? "固件" : "参数")}文件：{path}");
+    }
     private bool _companionMaintenanceBusy;
     public bool CompanionMaintenanceBusy => _companionMaintenanceBusy;
     public bool CanMaintainCompanion => IsYidong2 && _companion.Connected && !_companionMaintenanceBusy
@@ -1386,7 +1454,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         var operation = firmware ? "烧录固件" : "写入配置";
         try
         {
-            var writes = firmware ? AwinicMaintenance.ReadFirmware() : AwinicMaintenance.ReadRegisters();
+            var writes = firmware ? AwinicMaintenance.ReadFirmware(_configuration.CompanionFirmwarePath) : AwinicMaintenance.ReadRegisters(_configuration.CompanionRegisterPath);
             AddLog($"陪测板{operation}开始，共 {writes.Count} 项");
             for (int index = 0; index < writes.Count; index++)
             {
@@ -1396,6 +1464,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
                     CompanionStatus = $"{operation} {index + 1}/{writes.Count}";
             }
             CompanionStatus = $"{operation}完成";
+            RefreshCompanionLimits();
         }
         catch (Exception ex) { CompanionStatus = $"{operation}失败：{ex.Message}"; }
         finally
@@ -1509,7 +1578,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     private async Task ReadCompanionIdAsync()
     {
         if (_companionMaintenanceBusy || CompanionRunning) return;
-        try { CompanionStatus=$"Chip ID：0x{await _companion.ReadAsync(0xff10):X8}"; }
+        try { CompanionStatus=$"Chip ID：0x{await _companion.ReadAsync(0xff10):X8}"; RefreshCompanionLimits(); }
         catch(Exception ex){CompanionStatus=ex.Message;}
         AddLog(CompanionStatus);
     }
@@ -1521,10 +1590,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         try
         {
             CompanionRows.Clear();
-            var version3 = Yidong2Exporter.UsesVersion3;
-            AddLog($"陪测 SN={barcode}：采用奕东 V1.0.0.{(version3 ? 3 : 1)} 配置和判定");
+            var configPath = _configuration.CompanionTestConfigPath;
+            var version3 = CompanionUsesVersion3();
+            AddLog($"陪测 SN={barcode}：采用奕东 V1.0.0.{(version3 ? 3 : 1)} 测试判定，配置文件：{(string.IsNullOrWhiteSpace(configPath) ? "默认路径" : configPath)}");
             foreach(var name in AwinicForceTest.Names(version3)) CompanionRows.Add(new(){Index=CompanionRows.Count+1,ItemName=name});
-            var rows=await new AwinicForceTest(_companion, version3).RunAsync(
+            var rows=await new AwinicForceTest(_companion, version3, configPath).RunAsync(
                 stage => { if (ReferenceEquals(_jointRun, completion)) CompanionPhase = stage; },
                 row => { if (ReferenceEquals(_jointRun, completion)) CompanionRows[row.Index-1] = row; },
                 cancellationToken);

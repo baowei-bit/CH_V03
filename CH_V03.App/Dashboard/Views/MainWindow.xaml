@@ -744,6 +744,11 @@
                         <Button Content="写入全部参数" Command="{Binding WriteCompanionCommand}" IsEnabled="{Binding CanMaintainCompanion}" Margin="6,0"/>
                         <Button Content="读取芯片编号" Command="{Binding ReadCompanionIdCommand}"/>
                     </WrapPanel></GroupBox>
+                    <GroupBox Header="烧录及参数文件"><StackPanel Margin="8">
+                        <TextBlock Text="固件文件（.hex）"/><DockPanel Margin="0,4,0,8"><Button DockPanel.Dock="Right" Content="选择" Click="SelectCompanionFirmware_Click" Margin="6,0,0,0"/><TextBox Text="{Binding CompanionFirmwarePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding CompanionFirmwarePath}"/></DockPanel>
+                        <TextBlock Text="参数文件（.txt）"/><DockPanel Margin="0,4,0,0"><Button DockPanel.Dock="Right" Content="选择" Click="SelectCompanionRegisters_Click" Margin="6,0,0,0"/><TextBox Text="{Binding CompanionRegisterPath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding CompanionRegisterPath}"/></DockPanel>
+                        <TextBlock Text="测试配置（force_test_config.ini）" Margin="0,8,0,0"/><DockPanel Margin="0,4,0,0"><Button DockPanel.Dock="Right" Content="选择" Click="SelectCompanionTestConfig_Click" Margin="6,0,0,0"/><TextBox Text="{Binding CompanionTestConfigPath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding CompanionTestConfigPath}"/></DockPanel>
+                    </StackPanel></GroupBox>
                     <GroupBox Header="本次会话统计"><TextBlock Margin="8" Text="{Binding CompanionStats}" TextWrapping="Wrap"/></GroupBox>
                 </StackPanel>
             </Grid></TabItem>

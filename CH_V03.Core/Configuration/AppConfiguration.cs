@@ -2,6 +2,9 @@ namespace CH_V03.Core.Configuration;
 
 public sealed class AppConfiguration
 {
+    public string CompanionFirmwarePath { get; set; } = string.Empty;
+    public string CompanionRegisterPath { get; set; } = string.Empty;
+    public string CompanionTestConfigPath { get; set; } = string.Empty;
     public IdentityConfiguration Identity { get; set; } = new();
 
     public CommunicationConfiguration Communication { get; set; } = new();

@@ -6,7 +6,7 @@ namespace CH_V03.Core.Airtightness;
 /// 博仪 BYZ 系列的最小 Modbus RTU 客户端。
 /// 写入配方后由调用方回读核验，避免上位机显示值与仪器实际值不一致。
 /// </summary>
-public sealed class ByzModbusRtuClient : IAsyncDisposable
+public sealed class ByzModbusRtuClient : IAirtightnessInstrument
 {
     private readonly AirtightnessInstrumentConfiguration _configuration;
     private readonly SemaphoreSlim _gate = new(1, 1);

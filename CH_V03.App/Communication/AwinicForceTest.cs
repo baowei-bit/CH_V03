@@ -5,22 +5,68 @@ using CH_V03.Core.TestFlow;
 
 namespace CH_V03.App.Communication;
 
-internal sealed class AwinicForceTest(AwinicUsb board, bool version3)
+internal sealed class AwinicForceTest(AwinicUsb board, bool version3, string? selectedConfigPath = null)
 {
     private static readonly double[] Gains = [1.1,2.2,3.3,4.4,5.5,6.6,7.7,8.8,11,13.2,14.3,15.4,16.5,17.6,18.7,19.8];
     internal static IReadOnlyList<string> Names(bool version3) => version3 ? Yidong2Exporter.Version3Columns : Yidong2Exporter.Columns;
+    internal static string ConfigPath(bool version3, string? selectedPath) => string.IsNullOrWhiteSpace(selectedPath)
+        ? Path.Combine(Yidong2Exporter.InstallationDirectory(version3), "force_test_config.ini") : selectedPath;
+    internal static Dictionary<string, string> ReadSettings(string path)
+    {
+        if (!File.Exists(path)) throw new FileNotFoundException($"请先在奕东软件中保存测试参数，缺少配置文件：{path}", path);
+        var settings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var lineNumbers = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var lines = File.ReadAllLines(path);
+        var section = string.Empty;
+        for (int i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i].Trim();
+            if (line.Length == 0 || line.StartsWith(';') || line.StartsWith('#')) continue;
+            if (line.StartsWith('[') && line.EndsWith(']'))
+            {
+                section = line[1..^1].Trim();
+                continue;
+            }
+            var pair = line.Split('=', 2);
+            if (pair.Length != 2) continue;
+            var key = pair[0].Trim();
+            if (section.Equals("Offset", StringComparison.OrdinalIgnoreCase)) key = "Offset." + key;
+            else if (section.Length > 0 && !section.Equals("Config", StringComparison.OrdinalIgnoreCase)
+                && !section.Equals("Gap", StringComparison.OrdinalIgnoreCase)
+                && !section.Equals("Global", StringComparison.OrdinalIgnoreCase)) continue;
+            var value = pair[1].Trim();
+            if (settings.TryGetValue(key, out var previous))
+            {
+                if (!string.Equals(previous, value, StringComparison.Ordinal))
+                    throw new InvalidDataException($"测试配置 {path} 中 {key} 的值重复且不同（第 {lineNumbers[key]} 行：{previous}；第 {i + 1} 行：{value}），请核对奕东软件配置，确认正确限值后再测试。");
+                continue;
+            }
+            settings.Add(key, value);
+            lineNumbers.Add(key, i + 1);
+        }
+        return settings;
+    }
+    internal static (string Lower, string Upper)? OffsetLimits(IReadOnlyDictionary<string, string> settings, int channel)
+    {
+        var hasLower = settings.TryGetValue($"Offset.lower{channel}", out var lower);
+        var hasUpper = settings.TryGetValue($"Offset.upper{channel}", out var upper);
+        if (!hasLower && !hasUpper) return null;
+        if (!hasLower || !hasUpper || !double.TryParse(lower, NumberStyles.Float, CultureInfo.InvariantCulture, out var min)
+            || !double.TryParse(upper, NumberStyles.Float, CultureInfo.InvariantCulture, out var max)
+            || !double.IsFinite(min) || !double.IsFinite(max) || min > max)
+            throw new InvalidDataException($"Offset 通道 {channel} 的上下限不完整或无效，请检查测试配置。");
+        return (lower!, upper!);
+    }
 
     internal async Task<List<TestItemResult>> RunAsync(Action<string> stage, Action<TestItemResult> measured, CancellationToken cancellationToken = default)
     {
         Task<uint> ReadAsync(ushort address) => board.ReadAsync(address, cancellationToken);
         Task WriteAsync(ushort address, uint value) => board.WriteAsync(address, value, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        var configPath = Path.Combine(Yidong2Exporter.InstallationDirectory(version3), "force_test_config.ini");
-        if (!File.Exists(configPath))
-            throw new FileNotFoundException($"请先在奕东软件中保存测试参数，缺少配置文件：{configPath}", configPath);
+        var configPath = ConfigPath(version3, selectedConfigPath);
         var names = Names(version3);
-        var settings = File.ReadAllLines(configPath).Select(line => line.Split('=',2))
-            .Where(pair => pair.Length==2).ToDictionary(pair=>pair[0].Trim(),pair=>pair[1].Trim(),StringComparer.OrdinalIgnoreCase);
+        var settings = ReadSettings(configPath);
+        if (version3) for (int ch = 0; ch < 5; ch++) _ = OffsetLimits(settings, ch);
         double Number(string key) => double.Parse(settings[key],CultureInfo.InvariantCulture);
         int channel = int.Parse(settings["channel"]), samples=int.Parse(settings["samples"]), delay=int.Parse(settings["interval"]);
         if (channel is <0 or >4 || samples is <1 or >65535 || delay is <0 or >65535)
@@ -79,7 +125,15 @@ internal sealed class AwinicForceTest(AwinicUsb board, bool version3)
             int raw=(int)((bits>>16)&255)*152;
             for(int bit=0;bit<8;bit++)
                 if((bits&(1u<<(bit+8)))!=0) raw+=((bits&(1u<<bit))==0?9900:-9900)*(1<<bit);
-            if (version3) Record(7 + ch, Math.Abs(raw) / 10000.0);
+            if (version3)
+            {
+                var value = Math.Abs(raw) / 10000.0;
+                var limits = OffsetLimits(settings, ch);
+                if (limits is { } configured)
+                    Record(7 + ch, value, value >= double.Parse(configured.Lower, CultureInfo.InvariantCulture)
+                        && value <= double.Parse(configured.Upper, CultureInfo.InvariantCulture), configured.Lower, configured.Upper);
+                else Record(7 + ch, value);
+            }
             if(ch!=channel) continue;
             scale=Gains[(gain>>12)&15]*10000/2097152;
             offset=(int)(Math.Abs(raw)/scale);

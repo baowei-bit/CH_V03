@@ -46,6 +46,15 @@ public partial class AirtightnessDeviceConnectionWindow : Window
         InstrumentAddress.Text = instrument.StationAddress.ToString(CultureInfo.InvariantCulture);
         InstrumentTimeout.Text = instrument.TimeoutMilliseconds.ToString(CultureInfo.InvariantCulture);
 
+        if (model.IsBomin)
+        {
+            var ls = model.LsSettings();
+            LsFields.Visibility = Visibility.Visible;
+            LsTcp.IsChecked = ls.UseTcp;
+            LsHost.Text = ls.Host;
+            LsPort.Text = ls.TcpPort.ToString();
+            LsTimeout.Text = ls.CycleTimeoutSeconds.ToString();
+        }
         var motion = model.Configuration.Motion;
         MotionPort.Text = motion.PortName;
         MotionBaud.Text = motion.BaudRate.ToString(CultureInfo.InvariantCulture);
@@ -139,9 +148,21 @@ public partial class AirtightnessDeviceConnectionWindow : Window
         motion.OutputReleaseDelaySeconds = Decimal(MotionOutputReleaseDelay.Text, "测试结束后 Y 保持时间");
         motion.Validate();
 
+        BominSettings? ls = null;
+        if (_model.IsBomin)
+        {
+            ls = _model.LsSettings();
+            ls.UseTcp = LsTcp.IsChecked == true;
+            ls.Host = LsHost.Text.Trim();
+            ls.TcpPort = Integer(LsPort.Text, "TCP 端口");
+            ls.CycleTimeoutSeconds = Integer(LsTimeout.Text, "整轮超时");
+            ls.Instrument = instrument;
+            ls.Motion = motion;
+            ls.Validate();
+        }
         _model.SaveDeviceConfiguration(scanner, instrument, motion,
             ScannerTriggerEnabled.IsChecked == true, ScannerTriggerCommand.Text, ScannerStopCommand.Text,
-            Integer(ScannerWaitTimeout.Text, "扫码等待超时"));
+            Integer(ScannerWaitTimeout.Text, "扫码等待超时"), ls);
     }
 
     private void RefreshConnectionStates()

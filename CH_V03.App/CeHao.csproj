@@ -35,7 +35,7 @@
     <ApplicationIcon>Assets\company-icon.ico</ApplicationIcon>
     <AssemblyName>CeHao</AssemblyName>
     <Product>CeHao</Product>
-    <Version>3.0.60</Version>
+    <Version>3.0.62</Version>
     <!-- AssemblyVersion 与 FileVersion 由 Version 自动派生，避免多处维护。 -->
     <VersionLabel>CH_V$([System.Version]::Parse('$(Version)').Major.ToString('00')).$([System.Version]::Parse('$(Version)').Build.ToString('00'))</VersionLabel>
     <VersionedBuildDirectory>$(MSBuildProjectDirectory)\..\..\release\$(VersionLabel)\</VersionedBuildDirectory>

@@ -7,7 +7,11 @@ namespace CH_V03.Core.Airtightness;
 
 // Instrument adapters must provide a stable cycle identity and a terminal channel
 // result. A polling sample or a timeout is not a completed product result.
-public sealed record AirtightnessChannelResult(int Channel, decimal PressureKpa, decimal LeakPa, bool InstrumentPass, ushort InstrumentResultCode = 0);
+public sealed record AirtightnessChannelResult(int Channel, decimal PressureKpa, decimal LeakPa, bool InstrumentPass, ushort InstrumentResultCode = 0)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public decimal? LsLeak { get; init; }
+}
 
 public sealed class AirtightnessCycle
 {
@@ -54,7 +58,8 @@ public sealed class AirtightnessResultStore
 {
     private readonly string _directory;
     private readonly object _gate = new();
-    public AirtightnessResultStore(string directory) => _directory = directory;
+    private readonly bool _ls;
+    public AirtightnessResultStore(string directory, bool ls = false) { _directory = directory; _ls = ls; }
 
     public IReadOnlyList<AirtightnessCycle> LoadAll()
     {
@@ -106,15 +111,17 @@ public sealed class AirtightnessResultStore
 
     private const string CsvHeader = "测试批次,测试当前时间,产品名称,统计模式,操作员,CH1条码,CH2条码,CH1压力(kPa),CH1泄漏(Pa),CH1仪器结果码,CH1结果,CH2压力(kPa),CH2泄漏(Pa),CH2仪器结果码,CH2结果,双通道结果";
 
+    private string Header => _ls ? CsvHeader.Replace("泄漏(Pa)", "泄漏量(仪器原值)") : CsvHeader;
+
     public string GetCsvFilePath(DateTimeOffset startedAt) => ResolveCsvFilePath(startedAt);
 
     private string ResolveCsvFilePath(DateTimeOffset startedAt)
     {
         var date = startedAt.LocalDateTime.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
-        var standardPath = Path.Combine(_directory, $"气密测试记录_{date}.csv");
+        var standardPath = Path.Combine(_directory, _ls ? $"LS气密测试记录_{date}.csv" : $"气密测试记录_{date}.csv");
         if (!File.Exists(standardPath)) return standardPath;
         var existingHeader = File.ReadLines(standardPath).FirstOrDefault();
-        return string.Equals(existingHeader, CsvHeader, StringComparison.Ordinal)
+        return string.Equals(existingHeader, Header, StringComparison.Ordinal)
             ? standardPath
             : Path.Combine(_directory, $"气密测试记录_{date}_V2.csv");
     }
@@ -139,16 +146,16 @@ public sealed class AirtightnessResultStore
             cycle.Channel1Barcode,
             cycle.Channel2Barcode,
             channel1.PressureKpa.ToString("0.000", CultureInfo.InvariantCulture),
-            channel1.LeakPa.ToString("0.00", CultureInfo.InvariantCulture),
+            channel1.LsLeak?.ToString(CultureInfo.InvariantCulture) ?? channel1.LeakPa.ToString("0.00", CultureInfo.InvariantCulture),
             channel1.InstrumentResultCode.ToString(CultureInfo.InvariantCulture),
             pass1 ? "PASS" : "FAIL",
             channel2.PressureKpa.ToString("0.000", CultureInfo.InvariantCulture),
-            channel2.LeakPa.ToString("0.00", CultureInfo.InvariantCulture),
+            channel2.LsLeak?.ToString(CultureInfo.InvariantCulture) ?? channel2.LeakPa.ToString("0.00", CultureInfo.InvariantCulture),
             channel2.InstrumentResultCode.ToString(CultureInfo.InvariantCulture),
             pass2 ? "PASS" : "FAIL",
             pass1 && pass2 ? "PASS" : "FAIL"
         };
-        if (!File.Exists(path)) File.WriteAllText(path, CsvHeader + Environment.NewLine, new UTF8Encoding(true));
+        if (!File.Exists(path)) File.WriteAllText(path, Header + Environment.NewLine, new UTF8Encoding(true));
         File.AppendAllText(path, string.Join(",", values.Select(value => EscapeCsv(value))) + Environment.NewLine, new UTF8Encoding(false));
     }
 

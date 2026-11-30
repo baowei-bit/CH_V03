@@ -18,7 +18,32 @@ public sealed class AirtightnessViewModel : ViewModelBase
     private readonly RuntimeLogWriter _logWriter = new();
     private readonly DeviceConnectionFactory _deviceConnectionFactory = new(configuration => new UsbPosHidDeviceConnection(configuration));
     private IDeviceConnection? _scannerConnection;
-    private ByzModbusRtuClient? _instrumentClient;
+    private IAirtightnessInstrument? _instrumentClient;
+    public bool IsBomin => string.Equals(Session.UserName, "bomin", StringComparison.OrdinalIgnoreCase);
+    public bool EditingLsRecipe { get; set; }
+    public LsInstrument? ConnectedLs => _instrumentClient as LsInstrument;
+    public BominSettings LsSettings()
+    {
+        var settings = ConfigurationStore.Clone(Configuration.Ls ?? throw new InvalidOperationException("缺少 LS 配置。"));
+        settings.Instrument = Configuration.Instrument;
+        settings.Motion = Configuration.Motion;
+        settings.Channels = 2;
+        return settings;
+    }
+
+    private IAirtightnessInstrument CreateInstrument() => IsBomin
+        ? new LsInstrument(LsSettings()) : new ByzModbusRtuClient(Configuration.Instrument);
+
+    private bool _lsTimesRead;
+    public void ApplyLsTimes(LsStageTimes times)
+    {
+        _lsTimesRead = true;
+        Configuration.FillSeconds = times.Fill;
+        Configuration.BalanceSeconds = times.Balance;
+        Configuration.TestSeconds = times.Test;
+        Configuration.ExhaustSeconds = times.Exhaust;
+        RaiseAllPropertiesChanged();
+    }
     private DigitalIoModbusRtuClient? _motionClient;
     private bool _motionTriggeredForBarcodePair;
     private CancellationTokenSource? _scannerWaitCancellation;
@@ -37,16 +62,16 @@ public sealed class AirtightnessViewModel : ViewModelBase
     public UserSession Session { get; }
     public AirtightnessConfiguration Configuration { get; private set; }
     public AirtightnessStatistics Statistics { get; private set; } = new(0, 0, 0, 0, 0, 0);
-    public string WindowTitle => $"CeHao · 气密检测 · {Configuration.ProductName}";
+    public string WindowTitle => IsBomin ? $"CeHao · 博敏 LS 气密检测 · {Configuration.ProductName}" : $"CeHao · 气密检测 · {Configuration.ProductName}";
     public string LoginDisplay => $"{Session.DisplayName} / {Session.RoleText}";
-    public bool CanConfigure => Session.CanManageSystem && !IsSimulating && !IsInstrumentTesting && !_isInstrumentRecovering;
+    public bool CanConfigure => (!IsBomin || !_continuousInstrumentMonitoringEnabled) && Session.CanManageSystem && !IsSimulating && !IsInstrumentTesting && !_isInstrumentRecovering;
     private CancellationTokenSource? _simulationCancellation;
     private int _simulationNumber;
     public bool IsSimulating { get; private set; }
     public bool IsInstrumentTesting { get; private set; }
     public bool CanSwitchAccount => !IsSimulating && !IsInstrumentTesting && !_isInstrumentRecovering;
     public bool CanClearCurrentStatistics => !IsSimulating && !IsInstrumentTesting && !_isInstrumentRecovering;
-    public bool CanArmInstrumentTest => IsNoScanMode && IsInstrumentConnected && !IsSimulating && !IsInstrumentTesting && !_isInstrumentRecovering;
+    public bool CanArmInstrumentTest => (!IsBomin || IsMotionConnected) && IsNoScanMode && IsInstrumentConnected && !IsSimulating && !IsInstrumentTesting && !_isInstrumentRecovering;
     public bool CanStopInstrumentMonitoring => IsInstrumentTesting || _continuousInstrumentMonitoringEnabled;
     public string ScannerState { get; private set; } = "未连接";
     public string InstrumentState { get; private set; } = "未连接";
@@ -102,12 +127,16 @@ public sealed class AirtightnessViewModel : ViewModelBase
     public string CountingNote => Configuration.StatisticsStartAt is { } start
         ? $"统计起点：{start.LocalDateTime:yyyy-MM-dd HH:mm:ss}；此前正式记录已保留，但不计入当前 PASS/FAIL。"
         : "统计当前保存目录内的记录，两种模式分别累计；旧目录文件保留。";
-    public string PressureRange => $"{Configuration.MinimumPressureKpa:0.##}–{Configuration.MaximumPressureKpa:0.##} kPa";
-    public string FillTime => $"{Configuration.FillSeconds:0.##} s";
-    public string BalanceTime => $"{Configuration.BalanceSeconds:0.##} s";
-    public string TestTime => $"{Configuration.TestSeconds:0.##} s";
-    public string ExhaustTime => $"{Configuration.ExhaustSeconds:0.##} s";
-    public string LeakLimit => $"≤ {Configuration.MaximumLeakPa:0.##} Pa";
+    public string LeakCaption => IsBomin ? "泄漏量 / 原值  " : "压降 / Pa  ";
+    public string PrepareCaption => IsBomin ? "准备等待双启动" : "准备等待 Start";
+    public string PrepareTip => IsBomin ? "等待下位机 X 上升沿，闭合夹具并通过 LS 协议启动两个通道。" : "仅在不扫码模式下启用；开始等待设备面板 Start 和压力变化，不发送启动命令。";
+    public string PressureRange => IsBomin ? "仪器配方" : $"{Configuration.MinimumPressureKpa:0.##}–{Configuration.MaximumPressureKpa:0.##} kPa";
+    public string FillTime => IsBomin && !_lsTimesRead ? "待读取" : $"{Configuration.FillSeconds:0.##} s";
+    public string BalanceTime => IsBomin && !_lsTimesRead ? "待读取" : $"{Configuration.BalanceSeconds:0.##} s";
+    public string TestTime => IsBomin && !_lsTimesRead ? "待读取" : $"{Configuration.TestSeconds:0.##} s";
+    public string ExhaustTime => IsBomin && !_lsTimesRead ? "待读取" : $"{Configuration.ExhaustSeconds:0.##} s";
+    public string LimitCaption => IsBomin ? "判定阈值" : "泄漏压降上限";
+    public string LeakLimit => IsBomin ? "仪器配方" : $"≤ {Configuration.MaximumLeakPa:0.##} Pa";
     public string YieldText => $"{Statistics.Yield:0.00}%";
     public string Channel1Summary => $"累计 PASS {Statistics.Channel1Pass}    FAIL {Statistics.Channel1Fail}";
     public string Channel2Summary => $"累计 PASS {Statistics.Channel2Pass}    FAIL {Statistics.Channel2Fail}";
@@ -123,9 +152,9 @@ public sealed class AirtightnessViewModel : ViewModelBase
         Session = session;
         _store = store;
         Configuration = store.LoadConfiguration();
-        _results = new AirtightnessResultStore(RecordsDirectory);
+        _results = new AirtightnessResultStore(RecordsDirectory, IsBomin);
         AddLog($"气密工作站启动，用户：{session.DisplayName}（{session.UserName}）；{CountingModeText}。");
-        AddLog("气密仪未连接。协议已按 BYZ Modbus RTU（地址 01、9600、8N1）配置。", "提示");
+        AddLog(IsBomin ? "LS 双通道工作站就绪，请连接气密仪和下位机。" : "气密仪未连接。协议已按 BYZ Modbus RTU（地址 01、9600、8N1）配置。", "提示");
         Refresh();
     }
 
@@ -133,7 +162,7 @@ public sealed class AirtightnessViewModel : ViewModelBase
     {
         if (!CanConfigure) throw new UnauthorizedAccessException("当前账号无权修改气密配置。");
         edited.Validate();
-        var results = new AirtightnessResultStore(_store.GetRecordsDirectory(edited));
+        var results = new AirtightnessResultStore(_store.GetRecordsDirectory(edited), IsBomin);
         var records = results.LoadAll();
         _store.SaveConfiguration(edited);
         Configuration = ConfigurationStore.Clone(edited);
@@ -154,7 +183,7 @@ public sealed class AirtightnessViewModel : ViewModelBase
     {
         if (!CanConfigure) throw new UnauthorizedAccessException("当前账号无权修改基础配置。");
         edited.Validate();
-        var results = new AirtightnessResultStore(_store.GetRecordsDirectory(edited));
+        var results = new AirtightnessResultStore(_store.GetRecordsDirectory(edited), IsBomin);
         var records = results.LoadAll();
         _store.SaveConfiguration(edited);
         Configuration = ConfigurationStore.Clone(edited);
@@ -190,21 +219,23 @@ public sealed class AirtightnessViewModel : ViewModelBase
             throw new InvalidOperationException("请先通过“设备连接”连接气密仪，再保存并同步配置。");
 
         AddLog("开始向气密仪写入配方参数，并将在写入后回读确认。", "提示");
-        await _instrumentClient.WriteRecipeAsync(edited);
-        await _instrumentClient.VerifyRecipeAsync(edited);
+        var byz = _instrumentClient as ByzModbusRtuClient ?? throw new InvalidOperationException("请使用 LS 气密配置。");
+        await byz.WriteRecipeAsync(edited);
+        await byz.VerifyRecipeAsync(edited);
         SaveConfiguration(edited);
         AddLog("气密仪参数已写入并逐项回读确认。", "信息");
     }
 
     public void SaveDeviceConfiguration(DeviceConnectionConfiguration scanner, AirtightnessInstrumentConfiguration instrument,
         AirtightnessMotionConfiguration motion, bool scannerTriggerEnabled, string? scannerTriggerCommand,
-        string? scannerStopCommand, int scannerWaitTimeoutSeconds)
+        string? scannerStopCommand, int scannerWaitTimeoutSeconds, BominSettings? ls = null)
     {
         if (!CanConfigure) throw new UnauthorizedAccessException("当前账号无权修改设备连接配置。");
         scanner.Name = "气密扫码枪";
         instrument.Validate();
         motion.Validate();
         var edited = ConfigurationStore.Clone(Configuration);
+        if (ls is not null && IsBomin) edited.Ls = ls;
         edited.Scanner = ConfigurationStore.Clone(scanner);
         edited.Instrument = ConfigurationStore.Clone(instrument);
         edited.Motion = ConfigurationStore.Clone(motion);
@@ -231,7 +262,7 @@ public sealed class AirtightnessViewModel : ViewModelBase
         edited.LogDirectory = logDirectory?.Trim() ?? string.Empty;
         edited.Validate();
 
-        var results = new AirtightnessResultStore(_store.GetRecordsDirectory(edited));
+        var results = new AirtightnessResultStore(_store.GetRecordsDirectory(edited), IsBomin);
         _store.SaveConfiguration(edited);
         Configuration = edited;
         _results = results;
@@ -342,18 +373,23 @@ public sealed class AirtightnessViewModel : ViewModelBase
             return;
         }
 
-        var instrument = new ByzModbusRtuClient(Configuration.Instrument);
+        var instrument = CreateInstrument();
         try
         {
             await instrument.ConnectAsync();
             // A harmless read of current pressure confirms both serial settings and Modbus station/CRC.
-            _ = await instrument.ReadFloatAsync(42);
+            if (instrument is LsInstrument ls)
+            {
+                await ls.VerifyDualChannelAsync(CancellationToken.None);
+                ApplyLsTimes(await ls.ReadStageTimesAsync(CancellationToken.None));
+            }
+            else _ = await ((ByzModbusRtuClient)instrument).ReadFloatAsync(42);
             _instrumentClient = instrument;
             InstrumentState = "已连接";
             AddLog($"气密仪已连接：{Configuration.Instrument.PortName} / {Configuration.Instrument.BaudRate} / 站号 {Configuration.Instrument.StationAddress}。", "信息");
             if (IsNoScanMode)
             {
-                SimulationSummary = "气密仪已连接。请先完成气密配置；准备开始时点击“准备等待面板 Start”。";
+                SimulationSummary = IsBomin ? "LS 双通道已连接，点击准备按钮等待 X 启动信号。" : "气密仪已连接。请先完成气密配置；准备开始时点击“准备等待面板 Start”。";
                 AddLog("气密仪已连接：当前为不扫码模式，未自动开始等待；请在完成配置后手动准备等待。", "提示");
             }
         }
@@ -430,8 +466,9 @@ public sealed class AirtightnessViewModel : ViewModelBase
             return pressure;
         }
 
-        await using var instrument = new ByzModbusRtuClient(Configuration.Instrument);
+        await using var instrument = CreateInstrument();
         await instrument.ConnectAsync();
+        if (instrument is LsInstrument ls) await ls.VerifyDualChannelAsync(CancellationToken.None);
         var currentPressure = await instrument.ReadChannelPressureAsync(1);
         AddLog($"气密仪测试连通成功：CH1 当前压力 {currentPressure:0.000} kPa。", "信息");
         return currentPressure;
@@ -468,7 +505,7 @@ public sealed class AirtightnessViewModel : ViewModelBase
     /// <returns>0=未接受，1=请将焦点切至 CH2，2=两码就绪。</returns>
     public int AcceptBarcode(int channel, string? text, bool automatic = false)
     {
-        if (IsNoScanMode) return 0;
+        if (IsNoScanMode || (IsBomin && (IsInstrumentTesting || EditingLsRecipe || IsSimulating))) return 0;
         var barcode = (text ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(barcode)) return 0;
         if (barcode.Length > 128) throw new InvalidDataException("条码长度不能超过 128 个字符。");
@@ -486,7 +523,7 @@ public sealed class AirtightnessViewModel : ViewModelBase
         AddLog($"双通道条码已就绪：CH1 {Channel1Barcode}，CH2 {Channel2Barcode}。", "信息");
         CancelScannerWait();
         _automaticScanRunning = false;
-        SimulationSummary = "双通道条码已就绪；正在按测试流程开启 I/O 并等待仪器面板 Start。";
+        SimulationSummary = IsBomin ? "双通道条码已就绪，等待下位机启动信号。" : "双通道条码已就绪；正在按测试流程开启 I/O 并等待仪器面板 Start。";
         _ = StopScannerAsync();
         if (!_motionTriggeredForBarcodePair)
         {
@@ -512,12 +549,20 @@ public sealed class AirtightnessViewModel : ViewModelBase
         }
         catch (Exception exception)
         {
+            if (IsBomin) { _motionTriggeredForBarcodePair = false; SimulationSummary = exception.Message; RaiseAllPropertiesChanged(); }
             AddLog($"扫码后自动开启动作继电器失败：{exception.Message}", "错误");
         }
     }
 
     private async Task OpenMotionAsync(string source)
     {
+        if (IsBomin)
+        {
+            if (EditingLsRecipe || !IsBarcodePairReady || IsSimulating) throw new InvalidOperationException("请先完成配置、模拟或双通道扫码。");
+            if (!Configuration.Motion.Enabled || !IsMotionConnected) throw new InvalidOperationException("请先连接并启用下位机，等待 X 启动信号。");
+            await ArmMotionInputTestAsync(source);
+            return;
+        }
         if (ShouldSkipRelayControlForManualTest())
         {
             if (!IsInstrumentConnected || _instrumentClient is null)
@@ -564,7 +609,7 @@ public sealed class AirtightnessViewModel : ViewModelBase
         return Task.CompletedTask;
     }
 
-    private async Task WaitForMotionInputStartAsync(ByzModbusRtuClient instrument, DigitalIoModbusRtuClient motion,
+    private async Task WaitForMotionInputStartAsync(IAirtightnessInstrument instrument, DigitalIoModbusRtuClient motion,
         AirtightnessConfiguration recipe, Guid cycleId, CancellationTokenSource cancellation)
     {
         var monitoringStarted = false;
@@ -601,7 +646,9 @@ public sealed class AirtightnessViewModel : ViewModelBase
                         $"开启 Y{recipe.Motion.Channel2Output}", cancellation.Token);
                     monitoringStarted = true;
                     AddLog($"X{recipe.Motion.StartInput} 已触发：已闭合 Y{recipe.Motion.Channel1Output}、Y{recipe.Motion.Channel2Output}，开始本次双通道测试。", "信息");
-                    await MonitorInstrumentTestAsync(instrument, recipe, DateTimeOffset.Now, cycleId, cancellation);
+                    if (instrument is LsInstrument ls)
+                        await MonitorLsAsync(ls, recipe, cycleId, cancellation);
+                    else await MonitorInstrumentTestAsync((ByzModbusRtuClient)instrument, recipe, DateTimeOffset.Now, cycleId, cancellation);
                     return;
                 }
 
@@ -712,7 +759,7 @@ public sealed class AirtightnessViewModel : ViewModelBase
         SimulationSummary = $"上位机已就绪，请在气密仪面板按 Start（最长等待 {recipe.ManualStartWaitTimeoutSeconds} 秒）。";
         AddLog($"上位机已就绪，未向气密仪发送启动指令；请在仪器面板按 Start。检测到任一通道实时压力变化后将自动采集双通道波形。", "提示");
         RaiseAllPropertiesChanged();
-        _instrumentTestTask = WaitForManualInstrumentStartAsync(instrument, recipe, cycleId, cancellation);
+        _instrumentTestTask = WaitForManualInstrumentStartAsync((ByzModbusRtuClient)instrument, recipe, cycleId, cancellation);
         return Task.CompletedTask;
     }
 
@@ -780,6 +827,59 @@ public sealed class AirtightnessViewModel : ViewModelBase
                 IsInstrumentTesting = false;
                 FinishInstrumentTest(cancellation, resumeNoScanStandby: true);
             }
+        }
+    }
+
+    private async Task MonitorLsAsync(LsInstrument instrument, AirtightnessConfiguration recipe, Guid cycleId, CancellationTokenSource cancellation)
+    {
+        bool completed = false;
+        var started = DateTimeOffset.Now;
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(recipe.Ls!.CycleTimeoutSeconds));
+        try
+        {
+            SimulationSummary = "已收到双启动信号，正在启动 LS 双通道。";
+            Channel1State = Channel2State = "启动中";
+            RaiseAllPropertiesChanged();
+            var results = await instrument.RunDualCycleAsync((first, second) =>
+            {
+                PressureSamples.Add(new PressureSample(timer.Elapsed.TotalSeconds, first, second, 0, 0, "LS 实测"));
+                if (PressureSamples.Count > 2400) PressureSamples.RemoveAt(0);
+                Pressure1Text = first.ToString("0.000");
+                Pressure2Text = second.ToString("0.000");
+                Channel1State = Channel2State = "实测中";
+                Leak1Text = Leak2Text = "等待结果";
+                DiagnosticChannel1 = $"CH1 实时压力 @25：{first:0.000} kPa";
+                DiagnosticChannel2 = $"CH2 实时压力 @55：{second:0.000} kPa";
+                DiagnosticUpdatedText = $"最后刷新：{DateTime.Now:HH:mm:ss.fff}";
+                DiagnosticErrorText = "无";
+                SimulationSummary = $"LS 双通道实测 · {timer.Elapsed.TotalSeconds:0.0} 秒";
+                RaiseAllPropertiesChanged();
+            }, deadline.Token);
+            CompleteInstrumentCycle(recipe, started, cycleId, results[0], results[1]);
+            completed = true;
+        }
+        catch (OperationCanceledException)
+        {
+            Channel1State = Channel2State = cancellation.IsCancellationRequested ? "已停止" : "测试超时";
+            SimulationSummary = $"LS 双通道{Channel1State}，未记录本轮结果。";
+            AddLog(SimulationSummary, "提示");
+        }
+        catch (Exception ex)
+        {
+            Channel1State = Channel2State = "测试异常";
+            SimulationSummary = $"LS 双通道异常：{ex.Message}";
+            SetDiagnosticError(ex.Message);
+            AddLog(SimulationSummary, "错误");
+        }
+        finally
+        {
+            if (completed) await CloseMotionOutputsAfterDelayAsync(recipe.Motion.OutputReleaseDelaySeconds);
+            else await CloseMotionOutputsAsync();
+            FinishInstrumentTest(cancellation, resumeNoScanStandby: completed);
+            if (completed && IsAutomaticScanMode && IsScannerConnected && !_isDisconnectingInstrument)
+                await BeginAutomaticScanAsync();
         }
     }
 
@@ -851,7 +951,7 @@ public sealed class AirtightnessViewModel : ViewModelBase
         if (!IsNoScanMode) throw new InvalidOperationException("当前扫码模式需在双通道条码齐全后自动准备测试。");
         if (!IsInstrumentConnected || _instrumentClient is null) throw new InvalidOperationException("请先连接气密仪。");
         _continuousInstrumentMonitoringEnabled = true;
-        AddLog("已启用持续待机：每轮测试完成后将自动等待下一次仪器面板 Start，直到操作员点击停止。", "信息");
+        AddLog(IsBomin ? "已启用双通道持续待机，等待 X 启动信号。" : "已启用持续待机：每轮测试完成后将自动等待下一次仪器面板 Start，直到操作员点击停止。", "信息");
         RaiseAllPropertiesChanged();
         await EnterNoScanStandbyAsync();
     }
@@ -909,7 +1009,7 @@ public sealed class AirtightnessViewModel : ViewModelBase
     {
         await Task.Delay(TimeSpan.FromSeconds(2));
         if (!_continuousInstrumentMonitoringEnabled || IsInstrumentTesting || !IsNoScanMode || !IsInstrumentConnected) return;
-        AddLog("本轮气密测试结束，继续等待下一次仪器面板 Start。", "信息");
+        AddLog(IsBomin ? "本轮结束，继续等待下位机启动信号。" : "本轮气密测试结束，继续等待下一次仪器面板 Start。", "信息");
         await EnterNoScanStandbyAsync();
     }
 
@@ -971,16 +1071,16 @@ public sealed class AirtightnessViewModel : ViewModelBase
         ByzChannelMeasurement final1, ByzChannelMeasurement final2)
     {
         // Confirmed by vendor: result code 0=PASS, 1=FAIL. Device result is the production decision.
-        var pass1 = final1.ResultCode == 0;
-        var pass2 = final2.ResultCode == 0;
-        var result1 = new AirtightnessChannelResult(1, (decimal)final1.PressureKpa, (decimal)final1.LeakPa, pass1, final1.ResultCode);
-        var result2 = new AirtightnessChannelResult(2, (decimal)final2.PressureKpa, (decimal)final2.LeakPa, pass2, final2.ResultCode);
+        var pass1 = final1.ResultCode == (IsBomin ? 2 : 0);
+        var pass2 = final2.ResultCode == (IsBomin ? 2 : 0);
+        var result1 = new AirtightnessChannelResult(1, (decimal)final1.PressureKpa, IsBomin ? 0 : (decimal)final1.LeakPa, pass1, final1.ResultCode) { LsLeak = IsBomin ? (decimal)final1.LeakPa : null };
+        var result2 = new AirtightnessChannelResult(2, (decimal)final2.PressureKpa, IsBomin ? 0 : (decimal)final2.LeakPa, pass2, final2.ResultCode) { LsLeak = IsBomin ? (decimal)final2.LeakPa : null };
         _results.RecordCompletedCycle(cycleId, started, Session.UserName, recipe, Channel1Barcode, Channel2Barcode, result1, result2);
         AddLog($"气密 CSV 已保存：{_results.GetCsvFilePath(started)}。", "信息");
         Pressure1Text = final1.PressureKpa.ToString("0.000");
         Pressure2Text = final2.PressureKpa.ToString("0.000");
-        Leak1Text = final1.LeakPa.ToString("0.00");
-        Leak2Text = final2.LeakPa.ToString("0.00");
+        Leak1Text = final1.LeakPa.ToString(IsBomin ? "G7" : "0.00");
+        Leak2Text = final2.LeakPa.ToString(IsBomin ? "G7" : "0.00");
         InstrumentResult1Text = final1.ResultCode.ToString();
         InstrumentResult2Text = final2.ResultCode.ToString();
         Channel1State = pass1 ? "PASS" : "FAIL";
@@ -990,7 +1090,7 @@ public sealed class AirtightnessViewModel : ViewModelBase
         ClearBarcodes();
         TestCycleCompleted?.Invoke();
         Refresh();
-        if (IsAutomaticScanMode && IsScannerConnected) _ = BeginAutomaticScanAsync();
+        if (!IsBomin && IsAutomaticScanMode && IsScannerConnected) _ = BeginAutomaticScanAsync();
     }
 
     private async Task CloseMotionOutputsAsync()
@@ -1175,6 +1275,8 @@ public sealed class AirtightnessViewModel : ViewModelBase
     public async Task RunSimulationAsync()
     {
         if (IsSimulating) { StopSimulation(); return; }
+        if (IsBomin && (IsInstrumentTesting || _continuousInstrumentMonitoringEnabled || EditingLsRecipe))
+            throw new InvalidOperationException("请先停止实测或持续待机，再开始模拟。");
         var recipe = ConfigurationStore.Clone(Configuration);
         using var cancellation = new CancellationTokenSource();
         _simulationCancellation = cancellation;
@@ -1256,8 +1358,8 @@ public sealed class AirtightnessViewModel : ViewModelBase
                 ? cycle.Channels.Count < 2 ? "等待另一通道" : cycle.Channels.All(cycle.IsPass) ? "PASS" : "FAIL"
                 : string.Join(" / ", cycle.Channels.OrderBy(c => c.Channel).Select(c => $"CH{c.Channel} {(cycle.IsPass(c) ? "PASS" : "FAIL")}"));
             History.Add(new(cycle.StartedAt.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss"), cycle.Operator,
-                cycle.Recipe.ProductName, ch1?.PressureKpa.ToString("0.##") ?? "—", ch1?.LeakPa.ToString("0.##") ?? "—",
-                ch2?.PressureKpa.ToString("0.##") ?? "—", ch2?.LeakPa.ToString("0.##") ?? "—", result));
+                cycle.Recipe.ProductName, ch1?.PressureKpa.ToString("0.##") ?? "—", ch1?.LsLeak?.ToString() ?? ch1?.LeakPa.ToString("0.##") ?? "—",
+                ch2?.PressureKpa.ToString("0.##") ?? "—", ch2?.LsLeak?.ToString() ?? ch2?.LeakPa.ToString("0.##") ?? "—", result));
         }
         RaiseAllPropertiesChanged();
         AddLog($"测试记录已刷新：{CountingModeText}；总数 {Statistics.Total}，PASS {Statistics.Pass}，FAIL {Statistics.Fail}。");

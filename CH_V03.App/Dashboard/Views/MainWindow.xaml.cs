@@ -20,6 +20,26 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _keyboardScannerFlushTimer;
     private bool _closingAfterMesLogout;
 
+    private void SelectCompanionFirmware_Click(object sender, RoutedEventArgs e) => SelectCompanionFile(true);
+    private void SelectCompanionRegisters_Click(object sender, RoutedEventArgs e) => SelectCompanionFile(false);
+    private void SelectCompanionTestConfig_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel vm || !vm.IsYidong2 || vm.CompanionMaintenanceBusy) return;
+        var dialog = new Microsoft.Win32.OpenFileDialog { Title = "选择陪测板测试配置文件", Filter = "测试配置文件 (*.ini)|*.ini|所有文件 (*.*)|*.*", CheckFileExists = true };
+        if (dialog.ShowDialog(this) == true) vm.SetCompanionTestConfigPath(dialog.FileName);
+    }
+    private void SelectCompanionFile(bool firmware)
+    {
+        if (DataContext is not MainWindowViewModel vm || !vm.IsYidong2 || vm.CompanionMaintenanceBusy) return;
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = firmware ? "选择陪测板固件" : "选择陪测板参数文件",
+            Filter = firmware ? "固件文件 (*.hex)|*.hex|所有文件 (*.*)|*.*" : "参数文件 (*.txt)|*.txt|所有文件 (*.*)|*.*",
+            CheckFileExists = true
+        };
+        if (dialog.ShowDialog(this) == true) vm.SetCompanionFilePath(firmware, dialog.FileName);
+    }
+
     public MainWindow(AuthenticationService? authenticatedService = null)
     {
         if (authenticatedService is not null && (!authenticatedService.CurrentSession.IsAuthenticated ||

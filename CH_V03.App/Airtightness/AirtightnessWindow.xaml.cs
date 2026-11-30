@@ -119,6 +119,17 @@ public partial class AirtightnessWindow : Window
     private void Configure_Click(object sender, RoutedEventArgs e)
     {
         if (!Model.CanConfigure) return;
+        if (Model.IsBomin)
+        {
+            Model.EditingLsRecipe = true;
+            try
+            {
+                new BominTimesWindow(Model.LsSettings(), message => Model.AddLog(message), Model.ConnectedLs, Model.ApplyLsTimes)
+                    { Owner = this }.ShowDialog();
+            }
+            finally { Model.EditingLsRecipe = false; }
+            return;
+        }
         new AirtightnessConfigurationWindow(Model) { Owner = this }.ShowDialog();
     }
 
@@ -166,10 +177,37 @@ public partial class AirtightnessWindow : Window
         App.RestartForLogin();
     }
 
+    private bool _closingLs;
+    private bool _devicesReleased;
+
+    protected override async void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (!Model.IsBomin || _devicesReleased || e.Cancel) return;
+        e.Cancel = true;
+        if (_closingLs) return;
+        _closingLs = true;
+        IsEnabled = false;
+        await Task.Yield();
+        try
+        {
+            Model.StopSimulation();
+            await Model.DisconnectDevicesAsync();
+            _devicesReleased = true;
+            Close();
+        }
+        catch (Exception ex)
+        {
+            Model.AddLog($"断开设备失败：{ex.Message}", "错误");
+            IsEnabled = true;
+            _closingLs = false;
+        }
+    }
+
     protected override void OnClosed(EventArgs e)
     {
         Model.StopSimulation();
-        _ = Model.DisconnectDevicesAsync();
+        if (!_devicesReleased) _ = Model.DisconnectDevicesAsync();
         Model.AddLog("气密工作站已关闭。");
         base.OnClosed(e);
     }
