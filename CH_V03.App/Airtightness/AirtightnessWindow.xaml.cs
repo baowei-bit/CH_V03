@@ -156,6 +156,15 @@ public partial class AirtightnessWindow : Window
         try { await Model.ToggleMotionConnectionAsync(); }
         catch (Exception exception) { Model.AddLog($"下位机连接失败：{exception.Message}", "错误"); MessageBox.Show(this, exception.Message, "下位机连接失败", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
+    private async void ClearBarcode_Click(object sender, RoutedEventArgs e)
+    {
+        var channel = ((Button)sender).Tag as string == "1" ? 1 : 2;
+        if (!await Model.ClearManualBarcodeAsync(channel)) return;
+        var input = channel == 1 ? Channel1BarcodeInput : Channel2BarcodeInput;
+        input.SetCurrentValue(TextBox.TextProperty, string.Empty);
+        input.Focus();
+    }
+
     private void Channel1BarcodeInput_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter || sender is not TextBox box) return;

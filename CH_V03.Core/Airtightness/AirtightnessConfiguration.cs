@@ -69,7 +69,7 @@ public sealed class AirtightnessConfiguration
         Scanner ??= new DeviceConnectionConfiguration { Name = "气密扫码枪", ConnectionType = ConnectionType.UsbPosHid };
         Instrument ??= new AirtightnessInstrumentConfiguration();
         Motion ??= new AirtightnessMotionConfiguration();
-        Instrument.Validate();
+        Instrument.Validate(Ls?.UseTcp != true);
         Motion.Validate();
         if (Motion.Enabled && Ls?.UseTcp != true && string.Equals(Instrument.PortName.Trim(), Motion.PortName.Trim(), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("当前气密仪与动作模块使用独立串口连接，请为动作控制模块选择不同于气密仪的串口号。");
@@ -145,10 +145,10 @@ public sealed class AirtightnessInstrumentConfiguration
     public byte StationAddress { get; set; } = 1;
     public int TimeoutMilliseconds { get; set; } = 3000;
 
-    public void Validate()
+    public void Validate(bool useSerial = true)
     {
-        if (string.IsNullOrWhiteSpace(PortName)) throw new InvalidDataException("请填写气密仪串口号。");
-        if (BaudRate <= 0) throw new InvalidDataException("气密仪波特率必须大于 0。");
+        if (useSerial && string.IsNullOrWhiteSpace(PortName)) throw new InvalidDataException("请填写气密仪串口号。");
+        if (useSerial && BaudRate <= 0) throw new InvalidDataException("气密仪波特率必须大于 0。");
         if (StationAddress is 0) throw new InvalidDataException("气密仪站号必须为 1–247。");
         if (TimeoutMilliseconds is < 200 or > 30000) throw new InvalidDataException("气密仪超时必须在 200–30000 ms 之间。");
     }
@@ -223,8 +223,9 @@ public sealed class AirtightnessStore
         }
         var accounts = JsonSerializer.Deserialize<List<UserAccountConfiguration>>(File.ReadAllText(AccountsFile))
             ?? throw new InvalidDataException("气密账号文件为空。");
-        if (!accounts.Any(a => string.Equals(a.UserName, "bomin", StringComparison.OrdinalIgnoreCase)))
-            accounts.Add(new UserAccountConfiguration { UserName = "bomin", DisplayName = "博敏气密", Password = "bomin", Role = UserRole.Administrator, Module = TestModule.Airtightness });
+        accounts.RemoveAll(a => string.Equals(a.UserName, "bomin", StringComparison.OrdinalIgnoreCase));
+        if (!accounts.Any(a => string.Equals(a.UserName, "foxcon", StringComparison.OrdinalIgnoreCase)))
+            accounts.Add(new UserAccountConfiguration { UserName = "foxcon", DisplayName = "foxcon 气密", Password = "foxcon", Role = UserRole.Administrator, Module = TestModule.Airtightness });
         foreach (var account in accounts) account.Module = TestModule.Airtightness;
         return accounts;
     }

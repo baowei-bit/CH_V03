@@ -75,6 +75,16 @@ public sealed class JiaLianYiExportPlugin : IResultExportPlugin
 
         var fileName = $"{itemCode}_{exportDate:yyyyMMdd}.csv";
         var filePath = Path.Combine(directory, ResultExportFileName.ApplyTestPieceSuffix(context, fileName));
+        string[] headerRows =
+        [
+            BuildHeader(context),
+            BuildHighPointLine(context),
+            BuildLowPointLine(context),
+            BuildLowerLimitLine(context),
+            BuildUpperLimitLine(context),
+            BuildUnitLine(context)
+        ];
+        filePath = CsvSummaryFile.ResolvePath(filePath, headerRows);
         var exists = File.Exists(filePath);
 
         await using var stream = new FileStream(filePath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
@@ -82,12 +92,10 @@ public sealed class JiaLianYiExportPlugin : IResultExportPlugin
 
         if (!exists)
         {
-            await writer.WriteLineAsync(BuildHeader(context));
-            await writer.WriteLineAsync(BuildHighPointLine(context));
-            await writer.WriteLineAsync(BuildLowPointLine(context));
-            await writer.WriteLineAsync(BuildLowerLimitLine(context));
-            await writer.WriteLineAsync(BuildUpperLimitLine(context));
-            await writer.WriteLineAsync(BuildUnitLine(context));
+            foreach (var row in headerRows)
+            {
+                await writer.WriteLineAsync(row.AsMemory(), cancellationToken);
+            }
         }
 
         await writer.WriteLineAsync(BuildResultLine(context));

@@ -50,7 +50,8 @@ public partial class AirtightnessDeviceConnectionWindow : Window
         {
             var ls = model.LsSettings();
             LsFields.Visibility = Visibility.Visible;
-            LsTcp.IsChecked = ls.UseTcp;
+            LsModeFields.Visibility = Visibility.Visible;
+            LsMode.SelectedIndex = ls.UseTcp ? 1 : 0;
             LsHost.Text = ls.Host;
             LsPort.Text = ls.TcpPort.ToString();
             LsTimeout.Text = ls.CycleTimeoutSeconds.ToString();
@@ -79,6 +80,14 @@ public partial class AirtightnessDeviceConnectionWindow : Window
         Top = area.Top + (area.Height - ActualHeight) / 2;
     }
     private void ScannerType_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateScannerFields();
+
+    private bool UsesTcp => _model.IsBomin && LsMode.SelectedIndex == 1;
+
+    private void LsMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        InstrumentSerialFields.Visibility = UsesTcp ? Visibility.Collapsed : Visibility.Visible;
+        InstrumentTcpFields.Visibility = UsesTcp ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private void UpdateScannerFields()
     {
@@ -127,13 +136,7 @@ public partial class AirtightnessDeviceConnectionWindow : Window
         scanner.Port = Integer(ScannerTcpPort.Text, "扫码枪 TCP 端口");
         scanner.TimeoutMilliseconds = Integer(ScannerConnectionTimeout.Text, "扫码枪连接超时");
 
-        var instrument = ConfigurationStore.Clone(_model.Configuration.Instrument);
-        instrument.PortName = InstrumentPort.Text.Trim();
-        instrument.BaudRate = Integer(InstrumentBaud.Text, "气密仪波特率");
-        var instrumentAddress = Integer(InstrumentAddress.Text, "气密仪站号");
-        if (instrumentAddress is < 1 or > 247) throw new FormatException("气密仪站号必须为 1–247。");
-        instrument.StationAddress = (byte)instrumentAddress;
-        instrument.TimeoutMilliseconds = Integer(InstrumentTimeout.Text, "气密仪通讯超时");
+        var instrument = ReadInstrumentSettings();
 
         var motion = ConfigurationStore.Clone(_model.Configuration.Motion);
         motion.PortName = MotionPort.Text.Trim();
@@ -148,27 +151,65 @@ public partial class AirtightnessDeviceConnectionWindow : Window
         motion.OutputReleaseDelaySeconds = Decimal(MotionOutputReleaseDelay.Text, "测试结束后 Y 保持时间");
         motion.Validate();
 
-        BominSettings? ls = null;
-        if (_model.IsBomin)
-        {
-            ls = _model.LsSettings();
-            ls.UseTcp = LsTcp.IsChecked == true;
-            ls.Host = LsHost.Text.Trim();
-            ls.TcpPort = Integer(LsPort.Text, "TCP 端口");
-            ls.CycleTimeoutSeconds = Integer(LsTimeout.Text, "整轮超时");
-            ls.Instrument = instrument;
-            ls.Motion = motion;
-            ls.Validate();
-        }
+        var ls = ReadLsSettings(instrument, motion);
         _model.SaveDeviceConfiguration(scanner, instrument, motion,
             ScannerTriggerEnabled.IsChecked == true, ScannerTriggerCommand.Text, ScannerStopCommand.Text,
             Integer(ScannerWaitTimeout.Text, "扫码等待超时"), ls);
+    }
+
+    private AirtightnessInstrumentConfiguration ReadInstrumentSettings()
+    {
+        var instrument = ConfigurationStore.Clone(_model.Configuration.Instrument);
+        if (!UsesTcp)
+        {
+            instrument.PortName = InstrumentPort.Text.Trim();
+            instrument.BaudRate = Integer(InstrumentBaud.Text, "气密仪波特率");
+        }
+        var address = Integer(InstrumentAddress.Text, "气密仪站号");
+        if (address is < 1 or > 247) throw new FormatException("气密仪站号必须为 1–247。");
+        instrument.StationAddress = (byte)address;
+        instrument.TimeoutMilliseconds = Integer(InstrumentTimeout.Text, "气密仪通讯超时");
+        return instrument;
+    }
+
+    private BominSettings? ReadLsSettings(AirtightnessInstrumentConfiguration instrument, AirtightnessMotionConfiguration motion)
+    {
+        if (!_model.IsBomin) return null;
+        var ls = _model.LsSettings();
+        ls.UseTcp = UsesTcp;
+        if (UsesTcp)
+        {
+            ls.Host = LsHost.Text.Trim();
+            ls.TcpPort = Integer(LsPort.Text, "TCP 端口");
+        }
+        ls.CycleTimeoutSeconds = Integer(LsTimeout.Text, "整轮超时");
+        ls.Instrument = instrument;
+        ls.Motion = motion;
+        ls.Validate();
+        return ls;
+    }
+
+    private void ApplyInstrumentSettings()
+    {
+        if (_model.IsInstrumentConnected) return;
+        if (!_model.IsScannerConnected && !_model.IsMotionConnected)
+        {
+            SaveSettings();
+            return;
+        }
+        if (!_model.IsBomin) return;
+        var current = _model.Configuration;
+        var instrument = ReadInstrumentSettings();
+        var ls = ReadLsSettings(instrument, current.Motion);
+        _model.SaveDeviceConfiguration(current.Scanner, instrument, current.Motion, current.ScannerTriggerEnabled,
+            current.ScannerTriggerCommand, current.ScannerStopCommand, current.ScannerWaitTimeoutSeconds, ls);
     }
 
     private void RefreshConnectionStates()
     {
         SetConnectionState(ScannerConnectionState, _model.IsScannerConnected, "扫码枪");
         ScannerConnectionButton.Content = _model.IsScannerConnected ? "断开扫码枪" : "连接扫码枪";
+        InstrumentFields.IsEnabled = !_model.IsBomin || !_model.IsInstrumentConnected;
         SetConnectionState(InstrumentConnectionState, _model.IsInstrumentConnected, "气密仪");
         InstrumentConnectionButton.Content = _model.IsInstrumentConnected ? "断开气密仪" : "连接气密仪";
         SetConnectionState(MotionConnectionState, _model.IsMotionConnected, "下位机");
@@ -201,8 +242,9 @@ public partial class AirtightnessDeviceConnectionWindow : Window
 
     private async void ToggleInstrument_Click(object sender, RoutedEventArgs e)
     {
-        try { if (!_model.IsScannerConnected && !_model.IsInstrumentConnected && !_model.IsMotionConnected) { SaveSettings(); } await _model.ToggleInstrumentConnectionAsync(); RefreshConnectionStates(); }
+        try { IsEnabled = false; ApplyInstrumentSettings(); await _model.ToggleInstrumentConnectionAsync(); }
         catch (Exception exception) { ShowError(exception.Message); }
+        finally { IsEnabled = true; RefreshConnectionStates(); }
     }
 
     private async void ToggleMotion_Click(object sender, RoutedEventArgs e)
@@ -226,11 +268,13 @@ public partial class AirtightnessDeviceConnectionWindow : Window
     {
         try
         {
-            if (!_model.IsScannerConnected && !_model.IsInstrumentConnected && !_model.IsMotionConnected) SaveSettings();
+            IsEnabled = false;
+            ApplyInstrumentSettings();
             var pressure = await _model.TestInstrumentConnectionAsync();
             ShowSuccess($"气密仪测试连通成功：当前压力 {pressure:0.000} kPa。");
         }
         catch (Exception exception) { ShowError($"气密仪测试连通失败：{exception.Message}"); }
+        finally { IsEnabled = true; RefreshConnectionStates(); }
     }
 
     private async void TestMotion_Click(object sender, RoutedEventArgs e)

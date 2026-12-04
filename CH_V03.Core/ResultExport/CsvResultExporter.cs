@@ -39,35 +39,35 @@ public sealed class CsvResultExporter : IResultExporter, IResultExportPlugin
 
             var fileName = ResultExportFileName.ApplyTestPieceSuffix(context, $"{prefix}_{DateTime.Now:yyyyMMdd}.csv");
             if (context.IsJingWangAccount) fileName = JingWangFileName(context.Configuration, context.EndTime);
-            var header = context.IsJingWangAccount ? SinglePieceCsvResultExporter.BuildHeader(context) : BuildHeader(context);
-            var filePath = ResolveFilePath(directory, fileName, header);
+            string[] headerRows = context.IsJingWangAccount
+                ? SinglePieceCsvResultExporter.BuildHeaderRows(context)
+                : [
+                    BuildHeader(context),
+                    BuildItemMetadataLine(context, "high_point----->", item => item.PointA),
+                    BuildItemMetadataLine(context, "low_point----->", item => item.PointB),
+                    BuildItemMetadataLine(context, "Lower Limit----->", item => item.LowerLimit),
+                    BuildItemMetadataLine(context, "Upper Limit----->", item => item.UpperLimit),
+                    BuildItemMetadataLine(context, "Measurement Unit----->", item => item.Unit)
+                ];
+            var filePath = CsvSummaryFile.ResolvePath(Path.Combine(directory, fileName), headerRows);
             var fileExists = File.Exists(filePath);
 
             await using var stream = new FileStream(filePath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
             await using var writer = new StreamWriter(stream, Encoding.UTF8);
 
+            if (!fileExists)
+            {
+                foreach (var row in headerRows)
+                {
+                    await writer.WriteLineAsync(row.AsMemory(), cancellationToken);
+                }
+            }
+
             if (context.IsJingWangAccount)
             {
-                if (!fileExists)
-                {
-                    await writer.WriteLineAsync(header);
-                    await writer.WriteLineAsync(SinglePieceCsvResultExporter.BuildLowerLimitLine(context));
-                    await writer.WriteLineAsync(SinglePieceCsvResultExporter.BuildUpperLimitLine(context));
-                    await writer.WriteLineAsync(SinglePieceCsvResultExporter.BuildUnitLine(context));
-                }
                 await writer.WriteLineAsync(SinglePieceCsvResultExporter.BuildResultLine(context));
                 return ResultExportResult.Success(Name, "景旺汇总 CSV 生成成功", filePath);
             }
-            if (!fileExists)
-            {
-                await writer.WriteLineAsync(header);
-                await writer.WriteLineAsync(BuildItemMetadataLine(context, "high_point----->", item => item.PointA));
-                await writer.WriteLineAsync(BuildItemMetadataLine(context, "low_point----->", item => item.PointB));
-                await writer.WriteLineAsync(BuildItemMetadataLine(context, "Lower Limit----->", item => item.LowerLimit));
-                await writer.WriteLineAsync(BuildItemMetadataLine(context, "Upper Limit----->", item => item.UpperLimit));
-                await writer.WriteLineAsync(BuildItemMetadataLine(context, "Measurement Unit----->", item => item.Unit));
-            }
-
             await writer.WriteLineAsync(BuildRow(context));
             return ResultExportResult.Success(Name, "CSV 生成成功", filePath);
         }
@@ -119,27 +119,6 @@ public sealed class CsvResultExporter : IResultExporter, IResultExportPlugin
 
         values.AddRange(context.Snapshot.Items.OrderBy(item => item.Index).Select(item => SpecialTestValue.CsvValue(context, item)));
         return string.Join(',', values.Select(Escape));
-    }
-
-    private static string ResolveFilePath(string directory, string fileName, string header)
-    {
-        var filePath = Path.Combine(directory, fileName);
-        if (!File.Exists(filePath) || File.ReadLines(filePath).FirstOrDefault() == header)
-        {
-            return filePath;
-        }
-
-        // 当天已有旧表头时，在同一天的独立文件中继续汇总，避免新旧列错位。
-        var name = Path.GetFileNameWithoutExtension(fileName);
-        var extension = Path.GetExtension(fileName);
-        for (var suffix = 1; ; suffix++)
-        {
-            var candidate = Path.Combine(directory, $"{name}_v{suffix}{extension}");
-            if (!File.Exists(candidate) || File.ReadLines(candidate).FirstOrDefault() == header)
-            {
-                return candidate;
-            }
-        }
     }
 
     /// <summary>

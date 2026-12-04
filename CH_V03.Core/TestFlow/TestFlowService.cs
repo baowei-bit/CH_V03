@@ -211,14 +211,18 @@ public sealed class TestFlowService
                 }
 
                 _items[index].TestValue = value.Value;
-                if (!string.IsNullOrWhiteSpace(value.PointA))
+                // Grouped header points describe the fixture wiring for the entire test item.
+                if (!_items[index].HasGroupedPoints())
                 {
-                    _items[index].PointA = value.PointA;
-                }
+                    if (!string.IsNullOrWhiteSpace(value.PointA))
+                    {
+                        _items[index].PointA = value.PointA;
+                    }
 
-                if (!string.IsNullOrWhiteSpace(value.PointB))
-                {
-                    _items[index].PointB = value.PointB;
+                    if (!string.IsNullOrWhiteSpace(value.PointB))
+                    {
+                        _items[index].PointB = value.PointB;
+                    }
                 }
 
                 _items[index].Result = GetLowerMachineResult(value.Result);

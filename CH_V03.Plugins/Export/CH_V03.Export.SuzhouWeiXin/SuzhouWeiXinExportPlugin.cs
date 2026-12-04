@@ -34,16 +34,25 @@ public sealed class SuzhouWeiXinExportPlugin : IResultExportPlugin
             Directory.CreateDirectory(directory);
 
             var filePath = Path.Combine(directory, BuildFileName(context));
+            string[] headerRows =
+            [
+                BuildHeader(context),
+                .. CsvSummaryFile.GroupedPointRows(context, 20, Join),
+                BuildLowerLimitLine(context),
+                BuildUpperLimitLine(context),
+                BuildUnitLine(context)
+            ];
+            filePath = CsvSummaryFile.ResolvePath(filePath, headerRows);
             var exists = File.Exists(filePath);
             await using var stream = new FileStream(filePath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
             await using var writer = new StreamWriter(stream, Encoding.UTF8);
 
             if (!exists)
             {
-                await writer.WriteLineAsync(BuildHeader(context));
-                await writer.WriteLineAsync(BuildLowerLimitLine(context));
-                await writer.WriteLineAsync(BuildUpperLimitLine(context));
-                await writer.WriteLineAsync(BuildUnitLine(context));
+                foreach (var row in headerRows)
+                {
+                    await writer.WriteLineAsync(row.AsMemory(), cancellationToken);
+                }
             }
 
             await writer.WriteLineAsync(BuildResultLine(context));

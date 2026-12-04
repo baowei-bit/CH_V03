@@ -48,6 +48,15 @@ public sealed class SuzhouJiaLianYiLuEnZeExportPlugin : IResultExportPlugin
 
         var csvName = context.GetOption("CsvName", context.Configuration.Output.CsvName);
         var filePath = Path.Combine(directory, ResultExportFileName.ApplyTestPieceSuffix(context, $"{csvName}_{DateTime.Now:yyyyMMdd}.csv"));
+        string[] headerRows =
+        [
+            BuildCsvHeader(context),
+            .. CsvSummaryFile.GroupedPointRows(context, 20, Join),
+            BuildLimitLine("Upper Limits-->", context.Snapshot.Items.Select(item => WithUnit(item.UpperLimit, item.Unit))),
+            BuildLimitLine("Lower Limits-->", context.Snapshot.Items.Select(item => WithUnit(item.LowerLimit, item.Unit))),
+            BuildLimitLine("Measurement Unit-->", context.Snapshot.Items.Select(item => item.Unit))
+        ];
+        filePath = CsvSummaryFile.ResolvePath(filePath, headerRows);
         var exists = File.Exists(filePath);
 
         await using var stream = new FileStream(filePath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
@@ -55,10 +64,10 @@ public sealed class SuzhouJiaLianYiLuEnZeExportPlugin : IResultExportPlugin
 
         if (!exists)
         {
-            await writer.WriteLineAsync(BuildCsvHeader(context));
-            await writer.WriteLineAsync(BuildLimitLine("Upper Limits-->", context.Snapshot.Items.Select(item => WithUnit(item.UpperLimit, item.Unit))));
-            await writer.WriteLineAsync(BuildLimitLine("Lower Limits-->", context.Snapshot.Items.Select(item => WithUnit(item.LowerLimit, item.Unit))));
-            await writer.WriteLineAsync(BuildLimitLine("Measurement Unit-->", context.Snapshot.Items.Select(item => item.Unit)));
+            foreach (var row in headerRows)
+            {
+                await writer.WriteLineAsync(row.AsMemory(), cancellationToken);
+            }
         }
 
         await writer.WriteLineAsync(BuildCsvResultLine(context));

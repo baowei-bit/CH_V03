@@ -24,14 +24,11 @@ public sealed class SinglePieceCsvResultExporter : IResultExporter
             Directory.CreateDirectory(directory);
             var fileName = BuildFileName(context);
             var filePath = GetAvailablePath(Path.Combine(directory, fileName));
-            var lines = new[]
-            {
-                BuildHeader(context),
-                BuildLowerLimitLine(context),
-                BuildUpperLimitLine(context),
-                BuildUnitLine(context),
+            string[] lines =
+            [
+                .. BuildHeaderRows(context),
                 BuildResultLine(context)
-            };
+            ];
 
             await File.WriteAllLinesAsync(filePath, lines, Encoding.UTF8, cancellationToken);
             return ResultExportResult.Success("单片 CSV", "单片 CSV 生成成功", filePath);
@@ -64,6 +61,15 @@ public sealed class SinglePieceCsvResultExporter : IResultExporter
 
         return ResultExportFileName.ApplyTestPieceSuffix(context, SanitizeFileName(name));
     }
+
+    internal static string[] BuildHeaderRows(ResultExportContext context) =>
+    [
+        BuildHeader(context),
+        .. CsvSummaryFile.GroupedPointRows(context, 14, Join),
+        BuildLowerLimitLine(context),
+        BuildUpperLimitLine(context),
+        BuildUnitLine(context)
+    ];
 
     internal static string BuildHeader(ResultExportContext context)
     {

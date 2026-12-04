@@ -174,18 +174,26 @@ public class YiDongEapResultExporter : IResultExportPlugin
         Directory.CreateDirectory(directory);
         var name = HorizontalName(context);
         var path = Path.Combine(directory, ResultExportFileName.ApplyTestPieceSuffix(context, $"{name}_{context.EndTime:yyyyMMdd}.csv"));
+        string[] headerRows =
+        [
+            BuildHorizontalHeader(context),
+            BuildHorizontalPointLine(context, "high_point----->", item => item.PointA),
+            BuildHorizontalPointLine(context, "low_point----->", item => item.PointB),
+            BuildHorizontalPointLine(context, "Lower Limit----->", item => item.LowerLimit),
+            BuildHorizontalPointLine(context, "Upper Limit----->", item => item.UpperLimit),
+            BuildHorizontalPointLine(context, "Measurement Unit----->", item => item.Unit)
+        ];
+        path = CsvSummaryFile.ResolvePath(path, headerRows);
         var exists = File.Exists(path);
 
         await using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
         await using var writer = CreateWriter(stream);
         if (!exists)
         {
-            await writer.WriteLineAsync(BuildHorizontalHeader(context));
-            await writer.WriteLineAsync(BuildHorizontalPointLine(context, "high_point----->", item => item.PointA));
-            await writer.WriteLineAsync(BuildHorizontalPointLine(context, "low_point----->", item => item.PointB));
-            await writer.WriteLineAsync(BuildHorizontalPointLine(context, "Lower Limit----->", item => item.LowerLimit));
-            await writer.WriteLineAsync(BuildHorizontalPointLine(context, "Upper Limit----->", item => item.UpperLimit));
-            await writer.WriteLineAsync(BuildHorizontalPointLine(context, "Measurement Unit----->", item => item.Unit));
+            foreach (var row in headerRows)
+            {
+                await writer.WriteLineAsync(row.AsMemory(), cancellationToken);
+            }
         }
 
         await writer.WriteLineAsync(BuildHorizontalResultLine(context));

@@ -92,6 +92,8 @@ public sealed class TestItemResult
 
     public string PointB { get; set; } = string.Empty;
 
+    public bool HasGroupedPoints() => PointA.Contains('^') || PointB.Contains('^');
+
     public string UpperLimit { get; set; } = string.Empty;
 
     public string LowerLimit { get; set; } = string.Empty;

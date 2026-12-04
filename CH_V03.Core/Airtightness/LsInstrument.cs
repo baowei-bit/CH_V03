@@ -15,7 +15,7 @@ public sealed class BominSettings
     public int CycleTimeoutSeconds { get; set; } = 120;
     public void Validate()
     {
-        Instrument.Validate();
+        Instrument.Validate(!UseTcp);
         Motion.Validate();
         if (Channels is not (1 or 2) || CycleTimeoutSeconds is < 1 or > 3600 ||
             Instrument.StationAddress > 247 || Motion.StationAddress > 247)
@@ -69,7 +69,7 @@ public sealed class LsInstrument(BominSettings settings) : IDisposable, IAirtigh
     public async Task VerifyDualChannelAsync(CancellationToken token)
     {
         if (Word(await InputsAsync(201, 1, token)) is < 2 or > 4)
-            throw new InvalidDataException("博敏工作站需要支持 CH1、CH2 的 LS 气密仪。");
+            throw new InvalidDataException("双通道工作站需要支持 CH1、CH2 的 LS 气密仪。");
         if (!await BitAsync(5, token)) throw new InvalidDataException("请将双通道气密仪设为异步模式。");
         PressureScale = Word(await InputsAsync(3, 1, token)) switch
         {
@@ -107,15 +107,32 @@ public sealed class LsInstrument(BominSettings settings) : IDisposable, IAirtigh
         return data[2..];
     }
 
-    public async Task<ByzChannelMeasurement[]> RunDualCycleAsync(Action<float, float> sample, CancellationToken token)
+    public sealed record CycleStatus(int Channel, bool Busy, int Stage, int Done, int Code, ByzChannelMeasurement? Result);
+
+    public async Task<ByzChannelMeasurement[]> RunDualCycleAsync(Action<float, float> sample, CancellationToken token,
+        Action<CycleStatus>? status = null)
     {
-        await VerifyDualChannelAsync(token);
-        bool[] started = new bool[2], ran = new bool[2], incomplete = new bool[2];
+        // An idle TCP session may have expired while waiting for the relay.
+        // Recover only the read-only preflight, before sending either start command.
+        try { await VerifyDualChannelAsync(token); }
+        catch (Exception ex) when (settings.UseTcp && !token.IsCancellationRequested &&
+            (ex is IOException or SocketException or OperationCanceledException || _tcp?.Connected == false))
+        {
+            await ReconnectAsync(token);
+            await VerifyDualChannelAsync(token);
+        }
+        bool[] started = new bool[2], ran = new bool[2], incomplete = new bool[2], beforeEndStage = new bool[2];
         var final = new ByzChannelMeasurement[2];
+        var baseline = new byte[2][];
+        var baselineOrZero = new ushort[2];
+        var reported = new byte[2][];
         for (int i = 0; i < 2; i++)
         {
             if (await BitAsync(i, token)) throw new InvalidOperationException($"CH{i + 1} 正在测试。");
             incomplete[i] = Word(await InputsAsync(37 + 30 * i, 1, token)) == 0;
+            beforeEndStage[i] = Word(await InputsAsync(27 + 30 * i, 1, token)) != 18;
+            baseline[i] = await InputsAsync(10 + 30 * i, 13, token);
+            baselineOrZero[i] = Word(baseline[i]);
         }
         try
         {
@@ -131,17 +148,56 @@ public sealed class LsInstrument(BominSettings settings) : IDisposable, IAirtigh
                     if (final[i] is not null) continue;
                     bool busy = await BitAsync(i, token);
                     int done = Word(await InputsAsync(37 + 30 * i, 1, token));
+                    int stage = Word(await InputsAsync(27 + 30 * i, 1, token));
+                    // Result, final measurements and production counters form one contiguous FC04 block.
+                    var data = await InputsAsync(10 + 30 * i, 13, token);
+                    var result = Word(data);
+                    var rawResult = result;
+                    // Some units may clear their result on returning to idle. Only reuse a
+                    // captured sample if this channel's matching production count confirms it.
+                    if (result is 1 or 2 && (busy || ran[i])) reported[i] = data;
+                    if (result == 0 && !busy && ran[i] && (stage is 18 or 19 || done == 1) && reported[i] is { } captured)
+                    {
+                        var seen = Word(captured);
+                        int matching = seen == 2 ? 18 : 22;
+                        int other = seen == 2 ? 22 : 18;
+                        if (Float(data, matching) - Float(baseline[i], matching) == 1 &&
+                            Float(data, other) == Float(baseline[i], other))
+                        {
+                            result = seen;
+                            data = captured;
+                        }
+                    }
+                    if (rawResult == 0) baselineOrZero[i] = 0;
+                    bool newVerdict = result != baselineOrZero[i];
+                    if (result is 1 or 2)
+                    {
+                        int counterOffset = result == 2 ? 18 : 22;
+                        newVerdict |= Float(data, counterOffset) > Float(baseline[i], counterOffset);
+                    }
                     ran[i] |= busy;
                     incomplete[i] |= done == 0;
-                    if (busy || !ran[i] || !incomplete[i] || done != 1) continue;
-                    var data = await InputsAsync(10 + 30 * i, 9, token);
-                    var result = Word(data);
+                    beforeEndStage[i] |= stage != 18;
+                    bool completed = (done == 1 && (incomplete[i] || ran[i])) ||
+                        (stage == 18 && (beforeEndStage[i] || ran[i])) ||
+                        (stage == 19 && ran[i] && newVerdict);
+                    if (busy || !completed)
+                    {
+                        status?.Invoke(new(i + 1, busy, stage, done, result, null));
+                        continue;
+                    }
+                    if (result == 0)
+                    {
+                        status?.Invoke(new(i + 1, busy, stage, done, result, null));
+                        continue;
+                    }
                     var pressure = Float(data, 14) * PressureScale;
                     var leak = Float(data, 2);
                     if (result is not (1 or 2) || !float.IsFinite(pressure) || !float.IsFinite(leak))
                         throw new InvalidDataException($"CH{i + 1} 返回了无效的测试结果。");
                     final[i] = new(i + 1, pressure, leak, result);
                     started[i] = false;
+                    status?.Invoke(new(i + 1, busy, stage, done, rawResult, final[i]));
                 }
                 sample(await ReadChannelPressureAsync(1, token), await ReadChannelPressureAsync(2, token));
                 if (final.Any(r => r is null)) await Task.Delay(50, token);

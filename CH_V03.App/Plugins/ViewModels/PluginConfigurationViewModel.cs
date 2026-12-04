@@ -150,11 +150,27 @@ public sealed class PluginConfigurationViewModel : DialogViewModelBase
         "JiaLianYi.CareerRule",
         StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// 嘉联益 CareerRule 复用默认 MES 的基础资料（站位、账号、工单等），
-    /// 这些资料必须显示在该插件专有字段之前。
-    /// </summary>
-    public bool ShouldShowDefaultMesSettings => IsDefaultMesSelected || IsJiaLianYiCareerRuleMesPlugin;
+    private bool IsPbhMesPlugin => string.Equals(SelectedMesPluginId, "PBHMes", StringComparison.OrdinalIgnoreCase);
+
+    public bool ShouldShowDefaultMesSettings => IsDefaultMesSelected || IsJiaLianYiCareerRuleMesPlugin || IsPbhMesPlugin;
+
+    public string MesAddress
+    {
+        get => IsPbhMesPlugin && Configuration.Mes.PluginOptions.TryGetValue("BaseUrl", out var url)
+            && !string.IsNullOrWhiteSpace(url) ? url : Configuration.Mes.BaseUrl;
+        set
+        {
+            Configuration.Mes.BaseUrl = value;
+            if (IsPbhMesPlugin)
+                Configuration.Mes.PluginOptions["BaseUrl"] = value;
+        }
+    }
+
+    public bool MesEnabled
+    {
+        get => Configuration.Mes.Enabled;
+        set => Configuration.Mes.Enabled = value;
+    }
 
     public bool IsDefaultExportSelected => string.IsNullOrWhiteSpace(SelectedExportPluginId);
 
@@ -165,6 +181,8 @@ public sealed class PluginConfigurationViewModel : DialogViewModelBase
             : Configuration.Mes.SelectedPlugin;
         set
         {
+            if (string.Equals(SelectedMesPluginId, value ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+                return;
             Configuration.Mes.SelectedPlugin = string.IsNullOrWhiteSpace(value) ? "None" : value;
             Configuration.Mes.Enabled = !string.IsNullOrWhiteSpace(value);
             if (IsJingWangMesPlugin)
@@ -187,6 +205,8 @@ public sealed class PluginConfigurationViewModel : DialogViewModelBase
             OnPropertyChanged(nameof(IsDefaultMesSelected));
             OnPropertyChanged(nameof(IsJiaLianYiCareerRuleMesPlugin));
             OnPropertyChanged(nameof(ShouldShowDefaultMesSettings));
+            OnPropertyChanged(nameof(MesAddress));
+            OnPropertyChanged(nameof(MesEnabled));
         }
     }
 
@@ -244,6 +264,7 @@ public sealed class PluginConfigurationViewModel : DialogViewModelBase
         }
 
         return plugin.GetConfigFields()
+            .Where(field => !IsPbhMesPlugin || !string.Equals(field.Key, "BaseUrl", StringComparison.OrdinalIgnoreCase))
             .Where(field => Configuration.Compatibility.IsFieldVisible($"MesPlugin.{field.Key}"))
             .Select(field => new PluginConfigFieldViewModel(
                 field.Key,

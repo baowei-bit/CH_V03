@@ -205,6 +205,37 @@ try
     csvConfiguration.Output.CsvDirectory = csvCheckDirectory;
     csvConfiguration.Output.SinglePieceCsvDirectory = csvCheckDirectory;
     csvConfiguration.Output.SinglePieceCsvEnabled = true;
+    var pointFlow = new TestFlowService(adapter);
+    var pointHeader = string.Join(';', Enumerable.Range(1, 49).Select(i => $"Item{i},R{i},3,0,OHM,1,2"))
+        + ";Item50,TM2-GND,3,0,OHM,93^92,89^88;50;end";
+    pointFlow.LoadTestItems(pointHeader);
+    var pointResults = string.Join(';', Enumerable.Range(1, 49).Select(i => $"Test{i},1,OK"))
+        + ";Test50,93-89-1^92-88-2,OK;50;end";
+    var pointSnapshot = pointFlow.CompleteTest(pointResults);
+    var paired = pointSnapshot.Items[49];
+    Check(paired.PointA == "93^92" && paired.PointB == "89^88" && paired.UpperLimit == "3"
+        && paired.LowerLimit == "0" && paired.Unit == "OHM" && paired.TestValue == "1；2" && paired.IsPass,
+        "grouped fixture points survive result details and remain separate from resistance limits");
+    var pointContext = new ResultExportContext { Configuration = csvConfiguration, Snapshot = pointSnapshot };
+    foreach (var exporter in new IResultExporter[] { new CsvResultExporter(), new SinglePieceCsvResultExporter(), new CustomCsvResultExporter() })
+    {
+        var exported = await exporter.ExportAsync(pointContext);
+        var rows = File.ReadAllLines(exported.FilePath);
+        foreach (var (label, expected) in new[] { ("high_point", "93^92"), ("low_point", "89^88"), ("Upper Limit", "3"), ("Lower Limit", "0") })
+        {
+            var metadata = rows.Single(row => row.StartsWith(label, StringComparison.Ordinal)).Split(',');
+            Check(metadata.Length == rows[0].Split(',').Length && metadata[^1] == expected,
+                exporter.Name + " aligns " + label + " with TM2-GND");
+        }
+    }
+    var daily = new CsvResultExporter();
+    var original = await daily.ExportAsync(pointContext);
+    paired.PointB = "89^87";
+    var changed = await daily.ExportAsync(pointContext);
+    var repeated = await daily.ExportAsync(pointContext);
+    Check(original.FilePath != changed.FilePath && changed.FilePath == repeated.FilePath
+        && File.ReadAllText(original.FilePath).Contains("89^88") && File.ReadAllText(changed.FilePath).Contains("89^87"),
+        "changed fixture points select a matching daily CSV");
     var csvSnapshot = new TestFlowSnapshot
     {
         Barcode = "SN123",

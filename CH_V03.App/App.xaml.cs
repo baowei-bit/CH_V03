@@ -83,7 +83,7 @@ public partial class App : Application
         var lastModule = File.Exists(AppPaths.LoginSelectionFile)
             ? JsonSerializer.Deserialize<TestModule>(File.ReadAllText(AppPaths.LoginSelectionFile))
             : TestModule.Electrical;
-        var preferJingWang = configuration.User.PreferJingWangLogin || string.Equals(configuration.User.LoginJobNo, "jingwang", StringComparison.OrdinalIgnoreCase);
+        var preferJingWang = string.Equals(AppPaths.ReadLastLogin(), "jingwang", StringComparison.OrdinalIgnoreCase);
         var automatic = !preferJingWang && !forceLogin && lastModule == TestModule.Electrical && configuration.DefaultOperatorLogin;
         if (automatic)
         {
@@ -93,7 +93,7 @@ public partial class App : Application
         }
         if (!automatic)
         {
-            var loginModel = new LoginViewModel(authentication, catalog) { UserName = preferJingWang ? "jingwang" : string.Empty };
+            var loginModel = new LoginViewModel(authentication, catalog);
             var login = new LoginWindow { DataContext = loginModel };
             loginModel.RequestClose += (_, result) => login.DialogResult = result;
             if (login.ShowDialog() != true)
@@ -103,6 +103,7 @@ public partial class App : Application
             }
         }
 
+        if (automatic) AppPaths.RememberLogin(authentication.CurrentSession.UserName);
         AirtightnessStore.WriteAtomic(AppPaths.LoginSelectionFile, authentication.CurrentSession.Module);
         UiLanguage.SetForUser(authentication.CurrentSession.UserName);
         JiaLianYiInputFilter.Enabled = authentication.CurrentSession.IsJiaLianYiAccount;
@@ -111,13 +112,12 @@ public partial class App : Application
         {
             configuration.Compatibility.EnableKunshanJiaLianYiDedicatedConfiguration = false;
             new ConfigurationStore(AppPaths.ConfigurationFile).Save(configuration);
-            mainWindow = string.Equals(authentication.CurrentSession.UserName, "bomin", StringComparison.OrdinalIgnoreCase)
+            mainWindow = string.Equals(authentication.CurrentSession.UserName, "foxcon", StringComparison.OrdinalIgnoreCase)
                 ? new AirtightnessWindow(authentication.CurrentSession, new AirtightnessStore(Path.Combine(gasStore.DirectoryPath, "bomin"), bomin: true))
                 : new AirtightnessWindow(authentication.CurrentSession, gasStore);
         }
         else
         {
-            configuration.User.PreferJingWangLogin = preferJingWang || string.Equals(authentication.CurrentSession.UserName, "jingwang", StringComparison.OrdinalIgnoreCase);
             configuration.User.LoginJobNo = authentication.CurrentSession.UserName;
             authentication.ApplyAccountMode(configuration);
             if (string.Equals(authentication.CurrentSession.UserName, "huaqin", StringComparison.OrdinalIgnoreCase))

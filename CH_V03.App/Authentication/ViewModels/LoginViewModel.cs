@@ -19,7 +19,7 @@ public sealed class LoginViewModel : DialogViewModelBase
     {
         _authenticationService = authenticationService;
         _configuration = configuration;
-        if (configuration.PreferJingWangLogin) UserName = "jingwang";
+        UserName = AppPaths.ReadLastLogin();
         LoginCommand = new RelayCommand(Login);
         CancelCommand = new RelayCommand(() => Close(false));
     }
@@ -61,8 +61,7 @@ public sealed class LoginViewModel : DialogViewModelBase
         if (_authenticationService.Login(_configuration, UserName.Trim(), Password, out var message))
         {
             _configuration.LoginJobNo = UserName.Trim();
-            if (string.Equals(_configuration.LoginJobNo, "jingwang", StringComparison.OrdinalIgnoreCase))
-                _configuration.PreferJingWangLogin = true;
+            AppPaths.RememberLogin(_authenticationService.CurrentSession.UserName);
             Close(true);
             return;
         }

@@ -19,7 +19,7 @@ public sealed class AirtightnessViewModel : ViewModelBase
     private readonly DeviceConnectionFactory _deviceConnectionFactory = new(configuration => new UsbPosHidDeviceConnection(configuration));
     private IDeviceConnection? _scannerConnection;
     private IAirtightnessInstrument? _instrumentClient;
-    public bool IsBomin => string.Equals(Session.UserName, "bomin", StringComparison.OrdinalIgnoreCase);
+    public bool IsBomin => string.Equals(Session.UserName, "foxcon", StringComparison.OrdinalIgnoreCase);
     public bool EditingLsRecipe { get; set; }
     public LsInstrument? ConnectedLs => _instrumentClient as LsInstrument;
     public BominSettings LsSettings()
@@ -45,6 +45,7 @@ public sealed class AirtightnessViewModel : ViewModelBase
         RaiseAllPropertiesChanged();
     }
     private DigitalIoModbusRtuClient? _motionClient;
+    private bool _waitingForMotionInput;
     private bool _motionTriggeredForBarcodePair;
     private CancellationTokenSource? _scannerWaitCancellation;
     private CancellationTokenSource? _instrumentTestCancellation;
@@ -62,7 +63,7 @@ public sealed class AirtightnessViewModel : ViewModelBase
     public UserSession Session { get; }
     public AirtightnessConfiguration Configuration { get; private set; }
     public AirtightnessStatistics Statistics { get; private set; } = new(0, 0, 0, 0, 0, 0);
-    public string WindowTitle => IsBomin ? $"CeHao · 博敏 LS 气密检测 · {Configuration.ProductName}" : $"CeHao · 气密检测 · {Configuration.ProductName}";
+    public string WindowTitle => IsBomin ? $"CeHao · foxcon LS 气密检测 · {Configuration.ProductName}" : $"CeHao · 气密检测 · {Configuration.ProductName}";
     public string LoginDisplay => $"{Session.DisplayName} / {Session.RoleText}";
     public bool CanConfigure => (!IsBomin || !_continuousInstrumentMonitoringEnabled) && Session.CanManageSystem && !IsSimulating && !IsInstrumentTesting && !_isInstrumentRecovering;
     private CancellationTokenSource? _simulationCancellation;
@@ -232,7 +233,6 @@ public sealed class AirtightnessViewModel : ViewModelBase
     {
         if (!CanConfigure) throw new UnauthorizedAccessException("当前账号无权修改设备连接配置。");
         scanner.Name = "气密扫码枪";
-        instrument.Validate();
         motion.Validate();
         var edited = ConfigurationStore.Clone(Configuration);
         if (ls is not null && IsBomin) edited.Ls = ls;
@@ -245,7 +245,7 @@ public sealed class AirtightnessViewModel : ViewModelBase
         edited.ScannerWaitTimeoutSeconds = scannerWaitTimeoutSeconds;
         _store.SaveConfiguration(edited);
         Configuration = edited;
-        AddLog($"设备连接配置已保存：扫码枪 {Configuration.Scanner.ConnectionType}，自动触发{(Configuration.ScannerTriggerEnabled ? "已启用" : "未启用")}，等待 {Configuration.ScannerWaitTimeoutSeconds} 秒；气密仪 {instrument.PortName} / {instrument.BaudRate} / 站号 {instrument.StationAddress}；下位机 {motion.PortName} / {motion.BaudRate} / 站号 {motion.StationAddress}，启动=X{motion.StartInput}，CH1=Y{motion.Channel1Output}，CH2=Y{motion.Channel2Output}，结果后保持 {motion.OutputReleaseDelaySeconds:0.###} 秒，输出控制{(motion.Enabled ? "已允许" : "未启用")}，手动跳过继电器{(motion.SkipRelayControlForManualTest ? "已启用" : "未启用")}。", "信息");
+        AddLog($"设备连接配置已保存：扫码枪 {Configuration.Scanner.ConnectionType}，自动触发{(Configuration.ScannerTriggerEnabled ? "已启用" : "未启用")}，等待 {Configuration.ScannerWaitTimeoutSeconds} 秒；气密仪 {(ls?.UseTcp == true ? $"网口 {ls.Host}:{ls.TcpPort}" : $"串口 {instrument.PortName} / {instrument.BaudRate}")} / 站号 {instrument.StationAddress}；下位机 {motion.PortName} / {motion.BaudRate} / 站号 {motion.StationAddress}，启动=X{motion.StartInput}，CH1=Y{motion.Channel1Output}，CH2=Y{motion.Channel2Output}，结果后保持 {motion.OutputReleaseDelaySeconds:0.###} 秒，输出控制{(motion.Enabled ? "已允许" : "未启用")}，手动跳过继电器{(motion.SkipRelayControlForManualTest ? "已启用" : "未启用")}。", "信息");
         RaiseAllPropertiesChanged();
     }
 
@@ -386,7 +386,7 @@ public sealed class AirtightnessViewModel : ViewModelBase
             else _ = await ((ByzModbusRtuClient)instrument).ReadFloatAsync(42);
             _instrumentClient = instrument;
             InstrumentState = "已连接";
-            AddLog($"气密仪已连接：{Configuration.Instrument.PortName} / {Configuration.Instrument.BaudRate} / 站号 {Configuration.Instrument.StationAddress}。", "信息");
+            AddLog($"气密仪已连接：{(Configuration.Ls?.UseTcp == true ? $"网口 {Configuration.Ls.Host}:{Configuration.Ls.TcpPort}" : $"串口 {Configuration.Instrument.PortName} / {Configuration.Instrument.BaudRate}")} / 站号 {Configuration.Instrument.StationAddress}。", "信息");
             if (IsNoScanMode)
             {
                 SimulationSummary = IsBomin ? "LS 双通道已连接，点击准备按钮等待 X 启动信号。" : "气密仪已连接。请先完成气密配置；准备开始时点击“准备等待面板 Start”。";
@@ -515,11 +515,23 @@ public sealed class AirtightnessViewModel : ViewModelBase
             _motionTriggeredForBarcodePair = false;
             AddLog($"CH1 条码已接收：{barcode}。", automatic ? "信息" : "信息");
             if (automatic) SimulationSummary = "CH1 条码已收到，正在触发并等待 CH2 条码。";
-            RaiseAllPropertiesChanged();
-            return 1;
+            if (!IsBomin || !IsManualScanMode || !IsBarcodePairReady)
+            {
+                RaiseAllPropertiesChanged();
+                return 1;
+            }
         }
-        Channel2Barcode = barcode;
-        AddLog($"CH2 条码已接收：{barcode}。", automatic ? "信息" : "信息");
+        else
+        {
+            Channel2Barcode = barcode;
+            AddLog($"CH2 条码已接收：{barcode}。", "信息");
+            if (IsBomin && IsManualScanMode && !IsBarcodePairReady)
+            {
+                SimulationSummary = "请扫描 CH1 条码。";
+                RaiseAllPropertiesChanged();
+                return 0;
+            }
+        }
         AddLog($"双通道条码已就绪：CH1 {Channel1Barcode}，CH2 {Channel2Barcode}。", "信息");
         CancelScannerWait();
         _automaticScanRunning = false;
@@ -532,6 +544,29 @@ public sealed class AirtightnessViewModel : ViewModelBase
         }
         RaiseAllPropertiesChanged();
         return 2;
+    }
+
+    public bool CanClearManualBarcode => IsBomin && IsManualScanMode && !EditingLsRecipe && !IsSimulating
+        && !_isInstrumentRecovering && (!IsInstrumentTesting || _waitingForMotionInput);
+
+    public async Task<bool> ClearManualBarcodeAsync(int channel)
+    {
+        if (!CanClearManualBarcode) return false;
+        if (channel == 1) Channel1Barcode = string.Empty;
+        else if (channel == 2) Channel2Barcode = string.Empty;
+        else throw new ArgumentOutOfRangeException(nameof(channel));
+        _motionTriggeredForBarcodePair = false;
+        if (_waitingForMotionInput && _instrumentTestTask is { } waiting)
+        {
+            _waitingForMotionInput = false;
+            _instrumentTestCancellation?.Cancel();
+            RaiseAllPropertiesChanged();
+            await waiting;
+        }
+        SimulationSummary = $"请重新扫描 CH{channel} 条码。";
+        AddLog($"已清除 CH{channel} 条码。", "信息");
+        RaiseAllPropertiesChanged();
+        return true;
     }
 
     public void ClearBarcodes()
@@ -612,6 +647,8 @@ public sealed class AirtightnessViewModel : ViewModelBase
     private async Task WaitForMotionInputStartAsync(IAirtightnessInstrument instrument, DigitalIoModbusRtuClient motion,
         AirtightnessConfiguration recipe, Guid cycleId, CancellationTokenSource cancellation)
     {
+        _waitingForMotionInput = true;
+        RaiseAllPropertiesChanged();
         var monitoringStarted = false;
         try
         {
@@ -636,8 +673,11 @@ public sealed class AirtightnessViewModel : ViewModelBase
                         AddLog($"{recipe.Motion.PortName} 已恢复，X{recipe.Motion.StartInput} 未触发，继续等待新的上升沿。", "信息");
                 }
                 if (timer.Elapsed.TotalSeconds >= recipe.ManualStartWaitTimeoutSeconds) break;
+                cancellation.Token.ThrowIfCancellationRequested();
                 if (!previous && current)
                 {
+                    _waitingForMotionInput = false;
+                    RaiseAllPropertiesChanged();
                     await ExecuteMotionWithRecoveryAsync(motion,
                         async () => { await motion.SetOutputAsync(recipe.Motion.Channel1Output, true, cancellation.Token); return true; },
                         $"开启 Y{recipe.Motion.Channel1Output}", cancellation.Token);
@@ -680,6 +720,7 @@ public sealed class AirtightnessViewModel : ViewModelBase
         }
         finally
         {
+            _waitingForMotionInput = false;
             if (!monitoringStarted)
             {
                 await CloseMotionOutputsAsync();
@@ -821,6 +862,7 @@ public sealed class AirtightnessViewModel : ViewModelBase
         }
         finally
         {
+            _waitingForMotionInput = false;
             if (!monitoringStarted)
             {
                 await CloseMotionOutputsAsync();
@@ -841,6 +883,9 @@ public sealed class AirtightnessViewModel : ViewModelBase
         {
             SimulationSummary = "已收到双启动信号，正在启动 LS 双通道。";
             Channel1State = Channel2State = "启动中";
+            InstrumentResult1Text = InstrumentResult2Text = "—";
+            Leak1Text = Leak2Text = "等待结果";
+            var lastStatus = new LsInstrument.CycleStatus?[2];
             RaiseAllPropertiesChanged();
             var results = await instrument.RunDualCycleAsync((first, second) =>
             {
@@ -848,15 +893,34 @@ public sealed class AirtightnessViewModel : ViewModelBase
                 if (PressureSamples.Count > 2400) PressureSamples.RemoveAt(0);
                 Pressure1Text = first.ToString("0.000");
                 Pressure2Text = second.ToString("0.000");
-                Channel1State = Channel2State = "实测中";
-                Leak1Text = Leak2Text = "等待结果";
-                DiagnosticChannel1 = $"CH1 实时压力 @25：{first:0.000} kPa";
-                DiagnosticChannel2 = $"CH2 实时压力 @55：{second:0.000} kPa";
                 DiagnosticUpdatedText = $"最后刷新：{DateTime.Now:HH:mm:ss.fff}";
                 DiagnosticErrorText = "无";
                 SimulationSummary = $"LS 双通道实测 · {timer.Elapsed.TotalSeconds:0.0} 秒";
                 RaiseAllPropertiesChanged();
-            }, deadline.Token);
+            }, deadline.Token, state =>
+            {
+                if (lastStatus[state.Channel - 1] == state) return;
+                lastStatus[state.Channel - 1] = state;
+                var detail = $"CH{state.Channel} 运行={(state.Busy ? 1 : 0)}，流程={state.Stage}，完成={state.Done}，结果码={(state.Code < 0 ? "待读取" : state.Code.ToString())}";
+                if (state.Result is { } confirmed && state.Code != confirmed.ResultCode)
+                    detail += $"，本轮已采到结果码 {confirmed.ResultCode}，对应产量计数已确认";
+                var label = state.Result is { } result ? (result.ResultCode == 2 ? "PASS" : "FAIL")
+                    : state.Busy ? "测试中" : state.Code == 0 ? "等待结果码" : "等待本轮完成";
+                if (state.Channel == 1)
+                {
+                    DiagnosticChannel1 = detail;
+                    Channel1State = label;
+                    if (state.Result is { } first) { InstrumentResult1Text = first.ResultCode.ToString(); Leak1Text = first.LeakPa.ToString("G7"); }
+                }
+                else
+                {
+                    DiagnosticChannel2 = detail;
+                    Channel2State = label;
+                    if (state.Result is { } second) { InstrumentResult2Text = second.ResultCode.ToString(); Leak2Text = second.LeakPa.ToString("G7"); }
+                }
+                AddLog(detail, "诊断");
+                RaiseAllPropertiesChanged();
+            });
             CompleteInstrumentCycle(recipe, started, cycleId, results[0], results[1]);
             completed = true;
         }

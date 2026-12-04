@@ -43,14 +43,23 @@
                 <Grid>
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <TextBlock Text="气密泄漏检测仪" Style="{StaticResource Title}"/>
-                    <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="串口号" Style="{StaticResource Label}"/><ComboBox Grid.Column="1" x:Name="InstrumentPort" IsEditable="True"/></Grid>
-                    <Grid Grid.Row="2"><Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="波特率" Style="{StaticResource Label}"/><TextBox Grid.Column="1" x:Name="InstrumentBaud"/></Grid>
-                    <Grid Grid.Row="3"><Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="Modbus 站号" Style="{StaticResource Label}"/><TextBox Grid.Column="1" x:Name="InstrumentAddress"/></Grid>
-                    <Grid Grid.Row="4"><Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="超时 / ms" Style="{StaticResource Label}"/><TextBox Grid.Column="1" x:Name="InstrumentTimeout"/></Grid>
-                    <StackPanel Grid.Row="5" x:Name="LsFields" Visibility="Collapsed">
-                        <CheckBox x:Name="LsTcp" Content="LS 使用网线（未选为 RS485）"/>
-                        <TextBlock Text="仪器 IP / TCP 端口"/><TextBox x:Name="LsHost"/><TextBox x:Name="LsPort"/>
-                        <TextBlock Text="双通道整轮超时 / 秒"/><TextBox x:Name="LsTimeout"/>
+                    <StackPanel Grid.Row="1" Grid.RowSpan="5" x:Name="InstrumentFields">
+                        <StackPanel x:Name="LsModeFields" Visibility="Collapsed">
+                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="通讯方式" Style="{StaticResource Label}"/><ComboBox Grid.Column="1" x:Name="LsMode" SelectionChanged="LsMode_SelectionChanged"><ComboBoxItem Content="串口 (Modbus RTU)"/><ComboBoxItem Content="网口 (Modbus TCP)"/></ComboBox></Grid>
+                        </StackPanel>
+                        <StackPanel x:Name="InstrumentSerialFields">
+                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="串口号" Style="{StaticResource Label}"/><ComboBox Grid.Column="1" x:Name="InstrumentPort" IsEditable="True"/></Grid>
+                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="波特率" Style="{StaticResource Label}"/><TextBox Grid.Column="1" x:Name="InstrumentBaud"/></Grid>
+                        </StackPanel>
+                        <StackPanel x:Name="InstrumentTcpFields" Visibility="Collapsed">
+                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="仪器 IP" Style="{StaticResource Label}"/><TextBox Grid.Column="1" x:Name="LsHost"/></Grid>
+                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="TCP 端口" Style="{StaticResource Label}"/><TextBox Grid.Column="1" x:Name="LsPort"/></Grid>
+                        </StackPanel>
+                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="Modbus 站号" Style="{StaticResource Label}"/><TextBox Grid.Column="1" x:Name="InstrumentAddress"/></Grid>
+                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="超时 / ms" Style="{StaticResource Label}"/><TextBox Grid.Column="1" x:Name="InstrumentTimeout"/></Grid>
+                        <StackPanel x:Name="LsFields" Visibility="Collapsed">
+                            <TextBlock Text="双通道整轮超时 / 秒"/><TextBox x:Name="LsTimeout"/>
+                        </StackPanel>
                     </StackPanel>
                     <StackPanel Grid.Row="6" Margin="0,8,0,0"><TextBlock x:Name="InstrumentConnectionState" Text="气密仪未连接" Foreground="#64748B" FontSize="12" Margin="0,0,0,4"/><StackPanel Orientation="Horizontal"><Button x:Name="InstrumentConnectionButton" Content="连接气密仪" Click="ToggleInstrument_Click" Padding="9,3" Margin="0,0,6,0"/><Button Content="测试连通" Click="TestInstrument_Click" Padding="9,3"/></StackPanel></StackPanel>
                 </Grid>
